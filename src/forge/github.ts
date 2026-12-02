@@ -13,7 +13,7 @@ import {
   type PullRequestInfo,
   type ReviewComment,
 } from "./types.js";
-import { isAgentBody, answeredIds, replyMarker, quote, mentionMatches } from "./markers.js";
+import { isAgentBody, answeredIds, replyMarker, quote, mentionMatches, sign } from "./markers.js";
 
 interface GhUser {
   login: string;
@@ -279,7 +279,7 @@ export class GitHubForge implements Forge {
 
   async replyToComment(commentId: string, body: string): Promise<string> {
     const [kind, raw] = commentId.split(":");
-    const marked = `${body}\n\n${replyMarker(commentId)}`;
+    const marked = sign(`${body}\n\n${replyMarker(commentId)}`);
     if (kind === "rc") {
       const root = this.reviewRoot.get(commentId) ?? Number(raw);
       const res = await this.post<{ html_url: string }>(
@@ -302,14 +302,15 @@ export class GitHubForge implements Forge {
     throw new Error(`Unknown comment id ${commentId}`);
   }
 
-  async postComment(body: string): Promise<CommentRef> {
-    const text = body.includes(MARKER_PREFIX) ? body : `${body}\n\n${MARKER_PREFIX} -->`;
+  async postComment(body: string, opts?: { asUser?: boolean }): Promise<CommentRef> {
+    const text = opts?.asUser ? body : sign(body.includes(MARKER_PREFIX) ? body : `${body}\n\n${MARKER_PREFIX} -->`);
     const res = await this.post<{ id: number; html_url: string }>(`/repos/${this.repo}/issues/${this.prNumber}/comments`, { body: text });
     return { id: `ic:${res.id}`, url: res.html_url };
   }
 
   async updateComment(commentId: string, body: string): Promise<void> {
     const [kind, id] = commentId.split(":");
+    body = sign(body);
     if (kind === "ic") await this.post(`/repos/${this.repo}/issues/comments/${id}`, { body }, "PATCH");
     else if (kind === "rc") await this.post(`/repos/${this.repo}/pulls/comments/${id}`, { body }, "PATCH");
     else throw new Error(`Cannot update comment ${commentId}`);

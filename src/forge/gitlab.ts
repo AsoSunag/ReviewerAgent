@@ -1,6 +1,6 @@
 import { config, MARKER_PREFIX } from "../config.js";
 import { HttpError, request } from "./http.js";
-import { answeredIds, isAgentBody, mentionMatches, replyMarker } from "./markers.js";
+import { answeredIds, isAgentBody, mentionMatches, replyMarker, sign } from "./markers.js";
 import {
   summarizeCi,
   tail,
@@ -208,13 +208,13 @@ export class GitLabForge implements Forge {
     const [kind, discussionId] = commentId.split(":");
     if (kind !== "note" || !discussionId) throw new Error(`Unknown comment id ${commentId}`);
     const note = await this.post<{ id: number }>(`/merge_requests/${this.mrIid}/discussions/${discussionId}/notes`, {
-      body: `${body}\n\n${replyMarker(commentId)}`,
+      body: sign(`${body}\n\n${replyMarker(commentId)}`),
     });
     return `${(await this.loadMr()).web_url}#note_${note.id}`;
   }
 
-  async postComment(body: string): Promise<CommentRef> {
-    const text = body.includes(MARKER_PREFIX) ? body : `${body}\n\n${MARKER_PREFIX} -->`;
+  async postComment(body: string, opts?: { asUser?: boolean }): Promise<CommentRef> {
+    const text = opts?.asUser ? body : sign(body.includes(MARKER_PREFIX) ? body : `${body}\n\n${MARKER_PREFIX} -->`);
     const note = await this.post<{ id: number }>(`/merge_requests/${this.mrIid}/notes`, { body: text });
     return { id: `note::${note.id}`, url: `${(await this.loadMr()).web_url}#note_${note.id}` };
   }
@@ -222,7 +222,7 @@ export class GitLabForge implements Forge {
   async updateComment(commentId: string, body: string): Promise<void> {
     const noteId = commentId.split(":").pop();
     if (!commentId.startsWith("note:") || !noteId) throw new Error(`Cannot update comment ${commentId}`);
-    await this.post(`/merge_requests/${this.mrIid}/notes/${noteId}`, { body }, "PUT");
+    await this.post(`/merge_requests/${this.mrIid}/notes/${noteId}`, { body: sign(body) }, "PUT");
   }
 }
 

@@ -62,12 +62,15 @@ export class Git {
 
   /** Force the local branch to match origin/<branch>, discarding local changes. */
   async resetTo(branch: string): Promise<void> {
-    await this.git("checkout", "-f", "-B", branch, `origin/${branch}`);
+    await this.git("checkout", "-f", "-B", `${config.localBranchPrefix}${branch}`, `origin/${branch}`);
     await this.git("clean", "-fd");
   }
 
-  currentBranch(): Promise<string> {
-    return this.git("rev-parse", "--abbrev-ref", "HEAD");
+  /** Name of the remote branch the current local branch stands for. */
+  async currentBranch(): Promise<string> {
+    const local = await this.git("rev-parse", "--abbrev-ref", "HEAD");
+    const prefix = config.localBranchPrefix;
+    return prefix && local.startsWith(prefix) ? local.slice(prefix.length) : local;
   }
 
   async isClean(): Promise<boolean> {

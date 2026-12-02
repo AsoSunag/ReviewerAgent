@@ -1,5 +1,13 @@
 import { config, MARKER_PREFIX } from "../config.js";
 
+/** Add the configured visible signature, just before the hidden marker if there is one. */
+export function sign(body: string): string {
+  const sig = config.signature;
+  if (!sig || body.includes(sig)) return body;
+  const at = body.indexOf(MARKER_PREFIX);
+  return at === -1 ? `${body}\n\n${sig}` : `${body.slice(0, at).trimEnd()}\n\n${sig}\n\n${body.slice(at)}`;
+}
+
 export function isAgentBody(body: string | null | undefined): boolean {
   return !!body && body.includes(MARKER_PREFIX);
 }

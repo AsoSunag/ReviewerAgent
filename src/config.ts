@@ -59,6 +59,14 @@ export const config = {
   /** Number of log lines returned by default when reading a CI job log. */
   defaultLogTail: int("AGENT_LOG_TAIL", 400),
 
+  /**
+   * Prefix for the agent's local branch names. Local mode sets it so the agent's worktree can track
+   * the PR branch while the user has that same branch checked out in their own working copy.
+   */
+  localBranchPrefix: "",
+  /** Visible line added to every comment the agent posts (set in local mode, where it posts as the user). */
+  signature: process.env.AGENT_SIGNATURE ?? "",
+
   gitAuthorName: process.env.AGENT_GIT_NAME ?? "reviewer-agent[bot]",
   gitAuthorEmail: process.env.AGENT_GIT_EMAIL ?? "reviewer-agent@users.noreply.github.com",
 };

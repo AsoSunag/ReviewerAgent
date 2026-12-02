@@ -1,8 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { config } from "./config.js";
-import { gitIn } from "./git.js";
-import { proposalBranch } from "./proposals.js";
+import { config } from "../config.js";
+import { gitIn } from "../git.js";
+import { proposalBranch } from "../proposals.js";
 
 /**
  * Bring a fix proposal into the user's local checkout so they can rework it by hand:

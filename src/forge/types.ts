@@ -80,7 +80,11 @@ export interface Forge {
   /** All commits of the PR, oldest first. */
   listCommits(): Promise<CommitInfo[]>;
   replyToComment(commentId: string, body: string): Promise<string>;
-  postComment(body: string): Promise<CommentRef>;
+  /**
+   * Post a top-level comment. By default it is marked as the agent's own;
+   * `asUser` posts the text unmarked (a command the user typed in the terminal).
+   */
+  postComment(body: string, opts?: { asUser?: boolean }): Promise<CommentRef>;
   /** Replace the body of a comment the agent posted. */
   updateComment(commentId: string, body: string): Promise<void>;
 }

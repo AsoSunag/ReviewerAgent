@@ -4,7 +4,7 @@ import { MARKER_PREFIX } from "./config.js";
 import { GitHubForge } from "./forge/github.js";
 
 export type Platform = "github" | "gitlab";
-export type EventKind = "pr_opened" | "pr_updated" | "ci_completed" | "review_comment" | "manual";
+export type EventKind = "pr_opened" | "pr_updated" | "ci_completed" | "review_comment" | "manual" | "local";
 
 export interface AgentEvent {
   platform: Platform;
@@ -14,7 +14,21 @@ export interface AgentEvent {
   skip?: string;
 }
 
+export const LOCAL_COMMANDS = ["open-pr", "watch", "apply", "discard", "revise", "write", "summary"] as const;
+export type LocalCommand = (typeof LOCAL_COMMANDS)[number];
+
 export interface CliOptions {
+  /** Local-mode subcommand; undefined = CI mode (event-driven, single pass). */
+  command?: LocalCommand;
+  /** Positional arguments after the command (proposal id, revise instructions). */
+  args: string[];
+  title?: string;
+  body?: string;
+  base?: string;
+  draft: boolean;
+  watch: boolean;
+  prompt: boolean;
+  intervalSec: number;
   dryRun: boolean;
   /** Print a summary of what the agent fixed on the PR and why, then exit. */
   summary: boolean;
@@ -29,9 +43,17 @@ export interface CliOptions {
 }
 
 export function parseCli(argv = process.argv.slice(2)): CliOptions {
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     args: argv,
+    allowPositionals: true,
     options: {
+      title: { type: "string" },
+      body: { type: "string" },
+      base: { type: "string" },
+      draft: { type: "boolean", default: false },
+      "no-watch": { type: "boolean", default: false },
+      "no-prompt": { type: "boolean", default: false },
+      interval: { type: "string", default: "60" },
       "dry-run": { type: "boolean", default: false },
       summary: { type: "boolean", default: false },
       proposal: { type: "string" },
@@ -45,7 +67,22 @@ export function parseCli(argv = process.argv.slice(2)): CliOptions {
   });
   const platform = values.platform as Platform | undefined;
   if (platform && platform !== "github" && platform !== "gitlab") throw new Error(`--platform must be github or gitlab`);
+  const [command, ...args] = positionals;
+  if (command && !(LOCAL_COMMANDS as readonly string[]).includes(command)) {
+    throw new Error(`Unknown command "${command}". Commands: ${LOCAL_COMMANDS.join(", ")}`);
+  }
+  const intervalSec = Number(values.interval);
+  if (!Number.isFinite(intervalSec) || intervalSec < 10) throw new Error("--interval must be a number of seconds ≥ 10");
   return {
+    command: command as LocalCommand | undefined,
+    args,
+    title: values.title,
+    body: values.body,
+    base: values.base,
+    draft: !!values.draft,
+    watch: !values["no-watch"],
+    prompt: !values["no-prompt"],
+    intervalSec,
     dryRun: !!values["dry-run"] || process.env.AGENT_DRY_RUN === "true",
     summary: !!values.summary,
     proposal: values.proposal,

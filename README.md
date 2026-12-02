@@ -12,7 +12,8 @@ engineer and architect on every PR:
   and asks for clarification when a comment is ambiguous.
 - **Summary on demand**: ask at any time what it fixed and why (see below).
 
-Works on **GitHub** (Actions) and **GitLab** (CI + a small webhook relay).
+Works on **GitHub** (Actions) and **GitLab** (CI + a small webhook relay), or **locally** on your machine
+(see [Local mode](#local-mode)).
 
 ## Modes
 
@@ -49,6 +50,75 @@ your version, comment `/agent discard P3`.
 
 The prefix is configurable (`AGENT_COMMAND_PREFIX`). There can be at most `AGENT_MAX_OPEN_PROPOSALS`
 (default 5) open proposals per PR.
+
+## Local mode
+
+You can also run the agent on your own machine instead of in CI. It opens the PR for you and then
+stays on your machine, watching that PR until it is merged or closed.
+
+> **Before you use it, consider Claude Code's built-in `/ship` and `/steward`.** Local mode is very similar
+> to them. `/ship` commits, pushes, opens the PR, reviews it, then watches CI failures, conflicts and review
+> comments until the PR is merged or closed. `/steward` does the watching part for a PR that already exists.
+> Neither ever merges. If you mainly want "open my PR and babysit it from my session", they may be all you need.
+> Local mode is worth it when you want this agent's own behaviour on your machine: the **propose / apply
+> workflow** and `/agent` commands, the same prompts and guardrails as its CI mode, `summary`, and one tool
+> that works the same in CI and locally.
+
+### Install
+
+```bash
+git clone https://github.com/AsoSunag/ReviewerAgent && cd ReviewerAgent
+npm ci && npm run build && npm link          # puts `reviewer-agent` on your PATH
+export ANTHROPIC_API_KEY=…                    # used by the Claude Agent SDK
+gh auth login    # GitHub, or: glab auth login (GitLab)
+```
+
+### Use
+
+From your clone of the project, on your feature branch:
+
+```bash
+reviewer-agent open-pr [--title …] [--body …] [--base main] [--draft]   # push, open (or reuse) the PR, then watch it
+reviewer-agent watch [--pr 12]            # watch a PR that already exists (default: the current branch's)
+reviewer-agent apply P3                   # decide on a proposal from the terminal
+reviewer-agent discard P3 [reason]
+reviewer-agent revise P3 use a map instead of the switch
+reviewer-agent write P3 [--patch-only]    # put the proposal in your working copy, uncommitted
+reviewer-agent summary                    # what it fixed and why
+```
+
+While `open-pr`/`watch` runs in a terminal, **each new proposal (or new revision) is shown with a prompt**:
+`[a]pply [d]iscard [r]evise [w]rite to disk [l]ater`. You can also decide on the PR with `/agent …` comments.
+Whichever answer arrives first is the one used. A decision taken in the terminal is posted on the PR as your
+own `/agent …` comment, so there is a record of it there, and it is then processed straight away.
+
+How it works locally:
+- **Your working copy is never touched.** The agent works in its own git worktree under
+  `~/.reviewer-agent/<repo>-<id>/pr-<n>`, outside the repository so your test runner and linter don't see it.
+  The worktree is removed when the PR is merged or closed.
+- **Your credentials.** Your `gh`/`glab` login (or `GITHUB_TOKEN`/`GITLAB_TOKEN`), and your git identity for
+  commits, which are still marked with the `Reviewer-Agent: true` trailer. Pushes come from you, so CI re-runs
+  normally. The agent's shell cannot run `gh`/`glab`, since those are logged in as you.
+- **Comments are posted under your account**, with a visible "🤖 posted by reviewer-agent" signature
+  (`AGENT_SIGNATURE` changes it).
+- **Polling.** It checks the PR every 60 s (`--interval`) and slows down to every 10 min when nothing happens.
+  It calls Claude only when there is something to do.
+- **Stop and restart any time.** All state lives in the PR (hidden markers in comments). A lock file prevents
+  two local processes from working on the same PR at once.
+- It runs only while your machine is on. Comments that arrive while it's off are handled on the next start.
+
+### From Claude Code
+
+`claude-code/skills/reviewer-agent/SKILL.md` is a skill that lets you say *"open a PR for this with the
+reviewer agent"* in a Claude Code session. Claude runs `reviewer-agent open-pr --no-prompt` in the
+background, and then runs `apply` / `discard` / `revise` / `summary` for you when you ask. Install it with:
+
+```bash
+mkdir -p ~/.claude/skills && cp -r claude-code/skills/reviewer-agent ~/.claude/skills/
+```
+
+A watcher started this way stops with the Claude Code session. For longer watching, run `reviewer-agent watch`
+in a terminal.
 
 ## Asking for a summary of what it fixed and why
 
@@ -99,7 +169,7 @@ Every agent commit carries the trailer `Reviewer-Agent: true`. After `AGENT_MAX_
 
 **Guardrails:**
 - Runs in `dontAsk` permission mode: only the tools it lists are allowed.
-- `git push`, `git remote`, `git config`, `curl`, `wget` and WebFetch are blocked. The agent can push only
+- `git push`, `git remote`, `git config`, `git worktree`, `gh`, `glab`, `curl`, `wget` and WebFetch are blocked. The agent can push only
   through its tools. In autofix mode, `push_changes` can only fast-forward the PR branch. In propose mode, it can only
   push to its own proposal branches. Both check the commit trailer.
 - Forge tokens are removed from the environment the agent's shell sees.
@@ -153,6 +223,7 @@ Manual run: *Actions → Reviewer Agent → Run workflow* with a PR number.
 | `AGENT_CHECK_NAME` | `reviewer-agent` | The agent's own job name, left out of the CI status |
 | `AGENT_WORKDIR` | cwd | Checkout of the watched repository |
 | `AGENT_DRY_RUN` | `false` | Print comments and pushes instead of performing them |
+| `AGENT_SIGNATURE` | _(local: "🤖 posted by reviewer-agent")_ | Visible line added to the agent's comments |
 
 The agent loads the watched repository's `CLAUDE.md` / `.claude/settings.json` (`settingSources: ["project"]`),
 so you can describe project conventions and test commands there.
