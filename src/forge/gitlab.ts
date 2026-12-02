@@ -6,7 +6,9 @@ import {
   tail,
   type CiJob,
   type CiStatus,
+  type CommitInfo,
   type Forge,
+  type PostedComment,
   type JobStatus,
   type PullRequestInfo,
   type ReviewComment,
@@ -149,8 +151,24 @@ export class GitLabForge implements Forge {
     return this.paginate<GlDiscussion>(`/merge_requests/${this.mrIid}/discussions`);
   }
 
-  async listAgentComments(): Promise<string[]> {
-    return (await this.discussions()).flatMap((d) => d.notes.map((n) => n.body)).filter(isAgentBody);
+  async listAgentComments(): Promise<PostedComment[]> {
+    const mr = await this.loadMr();
+    return (await this.discussions())
+      .flatMap((d) => d.notes)
+      .filter((n) => isAgentBody(n.body))
+      .map((n) => ({
+        body: n.position?.new_path ? `[inline on ${n.position.new_path}] ${n.body}` : n.body,
+        createdAt: n.created_at,
+        url: `${mr.web_url}#note_${n.id}`,
+      }));
+  }
+
+  async listCommits(): Promise<CommitInfo[]> {
+    const commits = await this.paginate<any>(`/merge_requests/${this.mrIid}/commits`);
+    // GitLab returns newest first.
+    return commits
+      .map((c) => ({ sha: c.id, message: c.message, date: c.committed_date ?? c.created_at, url: c.web_url }))
+      .reverse();
   }
 
   async listPendingComments(): Promise<ReviewComment[]> {

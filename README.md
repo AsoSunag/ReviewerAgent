@@ -11,7 +11,27 @@ engineer and architect on every PR:
   it agrees with (and cites the commit), explains its reasons when it disagrees, answers questions,
   and asks for clarification when a comment is ambiguous.
 
+- **Summary on demand**: ask at any time what it fixed and why (see below).
+
 Works on **GitHub** (Actions) and **GitLab** (CI + a small webhook relay).
+
+## Asking for a summary of what it fixed and why
+
+**On the PR/MR:** post a comment such as *"What did you fix and why?"* (include the `AGENT_MENTION` text
+if you set one). The agent replies with a summary in three parts: fixes (each with its root cause, its trigger and the commit),
+suggestions it declined and why, and open items such as flaky or infrastructure failures.
+
+**From a terminal:** read-only. Nothing is checked out or posted.
+
+```bash
+GITHUB_REPOSITORY=AsoSunag/some-repo GITHUB_TOKEN=… ANTHROPIC_API_KEY=… \
+  node dist/index.js --platform github --pr 123 --summary
+# GitLab: GITLAB_PROJECT_ID=group/project GITLAB_API_URL=https://gitlab.com/api/v4 GITLAB_TOKEN=… … --platform gitlab --pr 45 --summary
+```
+
+The summary comes only from the agent's own record on the PR: its commits (marked with
+`Reviewer-Agent: true`, whose messages must state the trigger and the reason) and the comments it posted.
+It does not reconstruct anything after the fact.
 
 ## How it works
 
@@ -24,7 +44,7 @@ trigger (PR opened, CI finished, comment posted)
        ├─ git.ts         checks out the PR branch; token is passed per command, never stored in .git/config
        └─ query()        Claude Agent SDK with the Claude Code tools (Read/Edit/Bash/…) plus an
                          in-process MCP server "forge" (tools.ts):
-                           get_ci_status, get_job_log, list_pending_comments,
+                           get_ci_status, get_job_log, list_pending_comments, get_agent_history,
                            reply_to_comment, report_ci_result, push_changes, sync_with_remote
 ```
 

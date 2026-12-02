@@ -48,6 +48,19 @@ export interface ReviewComment {
   thread: { author: string; body: string }[];
 }
 
+export interface CommitInfo {
+  sha: string;
+  message: string;
+  date: string;
+  url?: string;
+}
+
+export interface PostedComment {
+  body: string;
+  createdAt: string;
+  url?: string;
+}
+
 export interface Forge {
   readonly name: "github" | "gitlab";
   getPullRequest(): Promise<PullRequestInfo>;
@@ -55,8 +68,10 @@ export interface Forge {
   getJobLog(jobId: string, tailLines: number): Promise<string>;
   /** Review comments by trusted humans that the agent has not answered yet. */
   listPendingComments(): Promise<ReviewComment[]>;
-  /** Comment bodies previously posted by the agent on this PR. */
-  listAgentComments(): Promise<string[]>;
+  /** Comments previously posted by the agent on this PR. */
+  listAgentComments(): Promise<PostedComment[]>;
+  /** All commits of the PR, oldest first. */
+  listCommits(): Promise<CommitInfo[]>;
   replyToComment(commentId: string, body: string): Promise<string>;
   postComment(body: string): Promise<string>;
 }

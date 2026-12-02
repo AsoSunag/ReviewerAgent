@@ -16,6 +16,8 @@ export interface AgentEvent {
 
 export interface CliOptions {
   dryRun: boolean;
+  /** Print a summary of what the agent fixed on the PR and why, then exit. */
+  summary: boolean;
   noCheckout: boolean;
   platform?: Platform;
   pr?: number;
@@ -26,6 +28,7 @@ export function parseCli(argv = process.argv.slice(2)): CliOptions {
     args: argv,
     options: {
       "dry-run": { type: "boolean", default: false },
+      summary: { type: "boolean", default: false },
       "no-checkout": { type: "boolean", default: false },
       platform: { type: "string" },
       pr: { type: "string" },
@@ -35,6 +38,7 @@ export function parseCli(argv = process.argv.slice(2)): CliOptions {
   if (platform && platform !== "github" && platform !== "gitlab") throw new Error(`--platform must be github or gitlab`);
   return {
     dryRun: !!values["dry-run"] || process.env.AGENT_DRY_RUN === "true",
+    summary: !!values.summary,
     noCheckout: !!values["no-checkout"],
     platform,
     pr: values.pr ? Number(values.pr) : undefined,

@@ -5,7 +5,9 @@ import {
   tail,
   type CiJob,
   type CiStatus,
+  type CommitInfo,
   type Forge,
+  type PostedComment,
   type JobStatus,
   type PullRequestInfo,
   type ReviewComment,
@@ -172,12 +174,23 @@ export class GitHubForge implements Forge {
     return tail(parts.join("\n\n") || "No output available for this check.", tailLines);
   }
 
-  async listAgentComments(): Promise<string[]> {
+  async listAgentComments(): Promise<PostedComment[]> {
     const [rc, ic] = await Promise.all([
       this.paginate<GhReviewComment>(`/repos/${this.repo}/pulls/${this.prNumber}/comments`),
       this.paginate<GhIssueComment>(`/repos/${this.repo}/issues/${this.prNumber}/comments`),
     ]);
-    return [...rc, ...ic].map((c) => c.body ?? "").filter(isAgentBody);
+    return [...rc, ...ic]
+      .filter((c) => isAgentBody(c.body))
+      .map((c) => ({
+        body: (c as GhReviewComment).path ? `[inline on ${(c as GhReviewComment).path}] ${c.body}` : c.body,
+        createdAt: c.created_at,
+        url: c.html_url,
+      }));
+  }
+
+  async listCommits(): Promise<CommitInfo[]> {
+    const commits = await this.paginate<any>(`/repos/${this.repo}/pulls/${this.prNumber}/commits`);
+    return commits.map((c) => ({ sha: c.sha, message: c.commit.message, date: c.commit.committer?.date ?? c.commit.author?.date, url: c.html_url }));
   }
 
   async listPendingComments(): Promise<ReviewComment[]> {

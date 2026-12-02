@@ -7,7 +7,8 @@ import { GitLabForge } from "./forge/gitlab.js";
 import { ciAlreadyHandled, ciMarker } from "./forge/markers.js";
 import type { Forge } from "./forge/types.js";
 import { Git } from "./git.js";
-import { buildUserPrompt, SYSTEM_PROMPT_APPEND } from "./prompt.js";
+import { buildAgentHistory } from "./history.js";
+import { buildUserPrompt, SUMMARY_INSTRUCTIONS, SYSTEM_PROMPT_APPEND } from "./prompt.js";
 import { buildForgeServer, FORGE_TOOL_NAMES, SERVER_NAME, type RunState } from "./tools.js";
 
 /** Secrets the agent's own shell must not see. The forge tools run in this process and keep them. */
@@ -53,6 +54,7 @@ async function main(): Promise<number> {
   log(`${event.platform} ${event.kind} for #${event.prNumber}${cli.dryRun ? " (dry run)" : ""}`);
 
   const forge = createForge({ ...event, prNumber: event.prNumber });
+  if (cli.summary) return printSummary(forge);
   const pr = await forge.getPullRequest();
   if (pr.state !== "open" && pr.state !== "opened") {
     log(`PR is ${pr.state}; skipping.`);
@@ -63,11 +65,12 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const [ci, comments, agentBodies] = await Promise.all([
+  const [ci, comments, agentComments] = await Promise.all([
     forge.getCiStatus(),
     forge.listPendingComments(),
     forge.listAgentComments(),
   ]);
+  const agentBodies = agentComments.map((c) => c.body);
   const failedJobIds = ci.jobs.filter((j) => j.status === "failure" && !j.allowFailure).map((j) => j.id);
   const ciNeedsAction = ci.state === "failure" && !ciAlreadyHandled(agentBodies, ci.sha, failedJobIds);
 
@@ -148,6 +151,42 @@ async function main(): Promise<number> {
   const unanswered = comments.filter((c) => !state.repliedTo.has(c.id));
   if (unanswered.length) log(`Warning: ${unanswered.length} comment(s) left unanswered: ${unanswered.map((c) => c.id).join(", ")}`);
 
+  return exitCode;
+}
+
+/** `--summary`: print what the agent fixed on the PR and why. Read-only: no checkout, no tools, nothing posted. */
+async function printSummary(forge: Forge): Promise<number> {
+  const pr = await forge.getPullRequest();
+  const history = await buildAgentHistory(forge);
+  const prompt = `${SUMMARY_INSTRUCTIONS}
+
+Pull request #${pr.number}: ${pr.title} (${pr.webUrl})
+
+<agent_history>
+${history}
+</agent_history>`;
+
+  let exitCode = 0;
+  for await (const message of query({
+    prompt,
+    options: {
+      model: config.model,
+      effort: "medium",
+      maxTurns: 2,
+      settingSources: [],
+      permissionMode: "dontAsk",
+      allowedTools: [],
+      // Bare names remove the tools from the model's context entirely.
+      disallowedTools: ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite", "NotebookEdit"],
+    },
+  })) {
+    if (message.type !== "result") continue;
+    if (message.subtype === "success") console.log(message.result);
+    else {
+      console.error(`Summary failed (${message.subtype}): ${message.errors.join("; ")}`);
+      exitCode = 1;
+    }
+  }
   return exitCode;
 }
 

@@ -4,6 +4,7 @@ import { config } from "./config.js";
 import type { Forge, PullRequestInfo } from "./forge/types.js";
 import { ciMarker } from "./forge/markers.js";
 import type { Git } from "./git.js";
+import { buildAgentHistory } from "./history.js";
 
 export const SERVER_NAME = "forge";
 
@@ -66,6 +67,14 @@ export function buildForgeServer(ctx: ToolContext) {
       "Review comments from trusted reviewers that have not been answered yet, with file/line and the earlier messages of each thread.",
       {},
       async () => guarded(async () => text(JSON.stringify(await forge.listPendingComments(), null, 2))),
+      { annotations: { readOnlyHint: true } },
+    ),
+
+    tool(
+      "get_agent_history",
+      "Everything you (the agent) did on this pull request in earlier runs, oldest first: your commits with their messages (what changed and why) and the comments you posted (CI analyses, replies). Use it to answer requests for a summary of what you fixed and why.",
+      {},
+      async () => guarded(async () => text(await buildAgentHistory(forge))),
       { annotations: { readOnlyHint: true } },
     ),
 
@@ -143,6 +152,7 @@ export const FORGE_TOOL_NAMES = [
   "get_ci_status",
   "get_job_log",
   "list_pending_comments",
+  "get_agent_history",
   "reply_to_comment",
   "report_ci_result",
   "push_changes",
