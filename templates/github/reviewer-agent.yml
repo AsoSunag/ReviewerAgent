@@ -64,4 +64,5 @@ jobs:
         with:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }} # or ${{ steps.app-token.outputs.token }}
+          mode: propose # or autofix
           pr-number: ${{ inputs.pr_number }}

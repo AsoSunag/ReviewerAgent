@@ -5,6 +5,7 @@ import {
   tail,
   type CiJob,
   type CiStatus,
+  type CommentRef,
   type CommitInfo,
   type Forge,
   type PostedComment,
@@ -81,9 +82,9 @@ export class GitHubForge implements Forge {
     return (await res.json()) as T;
   }
 
-  private async post<T>(path: string, body: unknown): Promise<T> {
+  private async post<T>(path: string, body: unknown, method = "POST"): Promise<T> {
     const res = await request(`${this.api}${path}`, {
-      method: "POST",
+      method,
       headers: { ...this.headers(), "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -179,13 +180,20 @@ export class GitHubForge implements Forge {
       this.paginate<GhReviewComment>(`/repos/${this.repo}/pulls/${this.prNumber}/comments`),
       this.paginate<GhIssueComment>(`/repos/${this.repo}/issues/${this.prNumber}/comments`),
     ]);
-    return [...rc, ...ic]
-      .filter((c) => isAgentBody(c.body))
-      .map((c) => ({
-        body: (c as GhReviewComment).path ? `[inline on ${(c as GhReviewComment).path}] ${c.body}` : c.body,
+    return [
+      ...rc.filter((c) => isAgentBody(c.body)).map((c) => ({
+        id: `rc:${c.id}`,
+        body: `[inline on ${c.path}] ${c.body}`,
         createdAt: c.created_at,
         url: c.html_url,
-      }));
+      })),
+      ...ic.filter((c) => isAgentBody(c.body)).map((c) => ({
+        id: `ic:${c.id}`,
+        body: c.body,
+        createdAt: c.created_at,
+        url: c.html_url,
+      })),
+    ];
   }
 
   async listCommits(): Promise<CommitInfo[]> {
@@ -294,10 +302,17 @@ export class GitHubForge implements Forge {
     throw new Error(`Unknown comment id ${commentId}`);
   }
 
-  async postComment(body: string): Promise<string> {
+  async postComment(body: string): Promise<CommentRef> {
     const text = body.includes(MARKER_PREFIX) ? body : `${body}\n\n${MARKER_PREFIX} -->`;
-    const res = await this.post<{ html_url: string }>(`/repos/${this.repo}/issues/${this.prNumber}/comments`, { body: text });
-    return res.html_url;
+    const res = await this.post<{ id: number; html_url: string }>(`/repos/${this.repo}/issues/${this.prNumber}/comments`, { body: text });
+    return { id: `ic:${res.id}`, url: res.html_url };
+  }
+
+  async updateComment(commentId: string, body: string): Promise<void> {
+    const [kind, id] = commentId.split(":");
+    if (kind === "ic") await this.post(`/repos/${this.repo}/issues/comments/${id}`, { body }, "PATCH");
+    else if (kind === "rc") await this.post(`/repos/${this.repo}/pulls/comments/${id}`, { body }, "PATCH");
+    else throw new Error(`Cannot update comment ${commentId}`);
   }
 }
 

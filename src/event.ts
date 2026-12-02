@@ -18,6 +18,11 @@ export interface CliOptions {
   dryRun: boolean;
   /** Print a summary of what the agent fixed on the PR and why, then exit. */
   summary: boolean;
+  /** With --write: proposal id to bring into the local checkout. */
+  proposal?: string;
+  write: boolean;
+  patchOnly: boolean;
+  out: string;
   noCheckout: boolean;
   platform?: Platform;
   pr?: number;
@@ -29,6 +34,10 @@ export function parseCli(argv = process.argv.slice(2)): CliOptions {
     options: {
       "dry-run": { type: "boolean", default: false },
       summary: { type: "boolean", default: false },
+      proposal: { type: "string" },
+      write: { type: "boolean", default: false },
+      "patch-only": { type: "boolean", default: false },
+      out: { type: "string", default: ".reviewer-agent" },
       "no-checkout": { type: "boolean", default: false },
       platform: { type: "string" },
       pr: { type: "string" },
@@ -39,6 +48,10 @@ export function parseCli(argv = process.argv.slice(2)): CliOptions {
   return {
     dryRun: !!values["dry-run"] || process.env.AGENT_DRY_RUN === "true",
     summary: !!values.summary,
+    proposal: values.proposal,
+    write: !!values.write || !!values["patch-only"],
+    patchOnly: !!values["patch-only"],
+    out: values.out ?? ".reviewer-agent",
     noCheckout: !!values["no-checkout"],
     platform,
     pr: values.pr ? Number(values.pr) : undefined,

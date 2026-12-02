@@ -26,6 +26,7 @@ reviewer-agent:
       when: always
   variables:
     GIT_DEPTH: "0"
+    AGENT_MODE: propose # or autofix
     AGENT_CHECK_NAME: reviewer-agent
     AGENT_WORKDIR: $CI_PROJECT_DIR
   before_script:

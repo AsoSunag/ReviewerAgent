@@ -6,20 +6,56 @@ engineer and architect on every PR:
 
 - **CI failures**: reads the failing job logs, decides whether each failure comes from the PR,
   is flaky, is an infrastructure problem or already existed on the target branch, fixes the ones the PR
-  caused, pushes the fix, and posts a short CI analysis.
+  caused, and posts a short CI analysis.
 - **Review comments**: answers every new comment from a trusted reviewer. It implements the changes
-  it agrees with (and cites the commit), explains its reasons when it disagrees, answers questions,
+  it agrees with, explains its reasons when it disagrees, answers questions,
   and asks for clarification when a comment is ambiguous.
-
 - **Summary on demand**: ask at any time what it fixed and why (see below).
 
 Works on **GitHub** (Actions) and **GitLab** (CI + a small webhook relay).
 
+## Modes
+
+Set with `AGENT_MODE` (or the action's `mode` input):
+
+| Mode | What happens to a fix |
+|---|---|
+| `propose` (default) | Pushed to its own branch, `reviewer-agent/pr-<n>/P<k>`, and posted as a **proposal comment** with the reason and the diff. It reaches the PR branch only when a human approves it. |
+| `autofix` | Committed and pushed straight to the PR branch. |
+
+### Working with proposals
+
+Reply on the PR/MR:
+
+| Comment | Effect |
+|---|---|
+| `/agent apply P3` | Lands P3 on the PR branch: a fast-forward, or a cherry-pick if the branch has moved since. **Handled by code with no Claude call; only trusted reviewers can approve.** |
+| `/agent discard P3 [reason]` | Deletes the proposal branch and marks the proposal as discarded. |
+| `/agent revise P3 <instructions>` | The agent reworks P3 following your instructions and updates the proposal comment (new revision, new diff). |
+| Plain-words reply about P3 | Same as `revise`, or `discard` if you ask to drop it. |
+
+Claude cannot apply a proposal itself, even if a comment asks it to. Only your `apply` command lands code.
+
+**Rework it yourself on disk.** From your local clone, on the PR branch:
+
+```bash
+node /path/to/ReviewerAgent/dist/index.js --pr 12 --proposal P3 --write
+#   → saves .reviewer-agent/P3.patch and applies it as staged, uncommitted changes
+node /path/to/ReviewerAgent/dist/index.js --pr 12 --proposal P3 --patch-only   # only write the patch file
+```
+
+This uses your own `origin` remote and credentials, and needs no token or API key. Once you have committed
+your version, comment `/agent discard P3`.
+
+The prefix is configurable (`AGENT_COMMAND_PREFIX`). There can be at most `AGENT_MAX_OPEN_PROPOSALS`
+(default 5) open proposals per PR.
+
 ## Asking for a summary of what it fixed and why
 
 **On the PR/MR:** post a comment such as *"What did you fix and why?"* (include the `AGENT_MENTION` text
-if you set one). The agent replies with a summary in three parts: fixes (each with its root cause, its trigger and the commit),
-suggestions it declined and why, and open items such as flaky or infrastructure failures.
+if you set one). The agent replies with a summary in these parts: fixes that landed (each with its root cause,
+its trigger and the commit or proposal), proposals still waiting for a decision or discarded, suggestions
+it declined and why, and open items such as flaky or infrastructure failures.
 
 **From a terminal:** read-only. Nothing is checked out or posted.
 
@@ -42,11 +78,18 @@ trigger (PR opened, CI finished, comment posted)
        ├─ forge/*        GitHub & GitLab REST adapters (PR, CI jobs, logs, comments)
        ├─ pre-flight     nothing to do (CI green or pending, no new comments)? → exit, Claude is not called
        ├─ git.ts         checks out the PR branch; token is passed per command, never stored in .git/config
+       ├─ commands.ts    propose mode: runs "/agent apply|discard P<n>" without calling Claude
        └─ query()        Claude Agent SDK with the Claude Code tools (Read/Edit/Bash/…) plus an
                          in-process MCP server "forge" (tools.ts):
-                           get_ci_status, get_job_log, list_pending_comments, get_agent_history,
-                           reply_to_comment, report_ci_result, push_changes, sync_with_remote
+                           always:   get_ci_status, get_job_log, list_pending_comments, get_agent_history,
+                                     reply_to_comment, report_ci_result
+                           autofix:  push_changes, sync_with_remote
+                           propose:  list_proposals, propose_fix, checkout_proposal, discard_proposal
 ```
+
+A proposal's state is kept in a hidden marker in its own comment (branch, base commit, current head,
+status, revision), so no database is needed. `src/proposals.ts` covers the format, and `src/local.ts`
+covers `--write`.
 
 **Not acting twice:** every comment the agent posts carries a hidden marker
 (`<!-- reviewer-agent reply-to=<id> -->` or `ci-handled sha=… jobs=…`). A comment counts as answered,
@@ -56,8 +99,9 @@ Every agent commit carries the trailer `Reviewer-Agent: true`. After `AGENT_MAX_
 
 **Guardrails:**
 - Runs in `dontAsk` permission mode: only the tools it lists are allowed.
-- `git push`, `git remote`, `git config`, `curl`, `wget` and WebFetch are blocked. The only way to push is
-  the `push_changes` tool, which can only fast-forward the PR branch and checks the commit trailer.
+- `git push`, `git remote`, `git config`, `curl`, `wget` and WebFetch are blocked. The agent can push only
+  through its tools. In autofix mode, `push_changes` can only fast-forward the PR branch. In propose mode, it can only
+  push to its own proposal branches. Both check the commit trailer.
 - Forge tokens are removed from the environment the agent's shell sees.
 - Answers only comments from trusted users: GitHub `author_association` in `OWNER, MEMBER, COLLABORATOR`;
   GitLab Developer access or higher. Ignores bots and PRs from forks.
@@ -95,11 +139,14 @@ Manual run: *Actions → Reviewer Agent → Run workflow* with a PR number.
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `AGENT_MODE` | `propose` | `propose` (a human approves each fix) or `autofix` (the agent pushes) |
+| `AGENT_COMMAND_PREFIX` | `/agent` | Prefix of the `apply` / `discard` / `revise` commands |
+| `AGENT_MAX_OPEN_PROPOSALS` | `5` | Open proposals allowed per PR |
 | `AGENT_MODEL` | `claude-opus-5-5` | Claude model |
 | `AGENT_EFFORT` | `high` | `low`…`max` |
 | `AGENT_MAX_TURNS` | `80` | Agent turn limit per run |
 | `AGENT_MAX_BUDGET_USD` | `5` | Cost ceiling per run |
-| `AGENT_MAX_AUTOFIX_COMMITS` | `5` | Loop guard: agent commits per PR before pushing is turned off |
+| `AGENT_MAX_AUTOFIX_COMMITS` | `5` | Autofix loop guard: agent commits per PR before pushing is turned off |
 | `AGENT_MENTION` | _(unset)_ | Answer only comments containing this text, e.g. `@reviewer-agent` |
 | `AGENT_TRUSTED_ASSOCIATIONS` | `OWNER,MEMBER,COLLABORATOR` | GitHub authors whose comments the agent answers |
 | `AGENT_GITLAB_MIN_ACCESS_LEVEL` | `30` | GitLab minimum access level |

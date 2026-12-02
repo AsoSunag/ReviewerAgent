@@ -28,8 +28,11 @@ export function ciAlreadyHandled(bodies: string[], sha: string, failedJobs: stri
   return bodies.some((b) => b.includes(marker));
 }
 
+/** Comments the agent should look at: all of them, or only those mentioning it / starting with a command. */
 export function mentionMatches(body: string): boolean {
-  return !config.mentionTrigger || body.toLowerCase().includes(config.mentionTrigger.toLowerCase());
+  if (!config.mentionTrigger) return true;
+  const lower = body.toLowerCase();
+  return lower.includes(config.mentionTrigger.toLowerCase()) || lower.trimStart().startsWith(config.commandPrefix.toLowerCase());
 }
 
 export function quote(body: string, author: string): string {

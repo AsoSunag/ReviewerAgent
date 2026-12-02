@@ -6,6 +6,7 @@ import {
   tail,
   type CiJob,
   type CiStatus,
+  type CommentRef,
   type CommitInfo,
   type Forge,
   type PostedComment,
@@ -61,9 +62,9 @@ export class GitLabForge implements Forge {
     return (await res.json()) as T;
   }
 
-  private async post<T>(path: string, body: unknown): Promise<T> {
+  private async post<T>(path: string, body: unknown, method = "POST"): Promise<T> {
     const res = await request(`${this.base}${path}`, {
-      method: "POST",
+      method,
       headers: { ...this.headers(), "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -154,9 +155,10 @@ export class GitLabForge implements Forge {
   async listAgentComments(): Promise<PostedComment[]> {
     const mr = await this.loadMr();
     return (await this.discussions())
-      .flatMap((d) => d.notes)
+      .flatMap((d) => d.notes.map((n) => ({ ...n, discussionId: d.id })))
       .filter((n) => isAgentBody(n.body))
       .map((n) => ({
+        id: `note:${n.discussionId}:${n.id}`,
         body: n.position?.new_path ? `[inline on ${n.position.new_path}] ${n.body}` : n.body,
         createdAt: n.created_at,
         url: `${mr.web_url}#note_${n.id}`,
@@ -211,10 +213,16 @@ export class GitLabForge implements Forge {
     return `${(await this.loadMr()).web_url}#note_${note.id}`;
   }
 
-  async postComment(body: string): Promise<string> {
+  async postComment(body: string): Promise<CommentRef> {
     const text = body.includes(MARKER_PREFIX) ? body : `${body}\n\n${MARKER_PREFIX} -->`;
     const note = await this.post<{ id: number }>(`/merge_requests/${this.mrIid}/notes`, { body: text });
-    return `${(await this.loadMr()).web_url}#note_${note.id}`;
+    return { id: `note::${note.id}`, url: `${(await this.loadMr()).web_url}#note_${note.id}` };
+  }
+
+  async updateComment(commentId: string, body: string): Promise<void> {
+    const noteId = commentId.split(":").pop();
+    if (!commentId.startsWith("note:") || !noteId) throw new Error(`Cannot update comment ${commentId}`);
+    await this.post(`/merge_requests/${this.mrIid}/notes/${noteId}`, { body }, "PUT");
   }
 }
 

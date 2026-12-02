@@ -1,10 +1,12 @@
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { config } from "./config.js";
+import { config, type AgentMode } from "./config.js";
 import type { Forge, PullRequestInfo } from "./forge/types.js";
 import { ciMarker } from "./forge/markers.js";
 import type { Git } from "./git.js";
 import { buildAgentHistory } from "./history.js";
+import { discardProposal, findProposal, type ProposalContext } from "./commands.js";
+import { nextProposalId, proposalBranch, renderProposal, type Proposal } from "./proposals.js";
 
 export const SERVER_NAME = "forge";
 
@@ -16,9 +18,11 @@ export interface RunState {
 }
 
 interface ToolContext {
+  mode: AgentMode;
   forge: Forge;
   git: Git;
   pr: PullRequestInfo;
+  proposals: Proposal[];
   /** sha + failed job ids the CI report refers to. */
   ciTarget?: { sha: string; failedJobIds: string[] };
   pendingCommentIds: Set<string>;
@@ -38,10 +42,22 @@ async function guarded<T>(fn: () => Promise<T>) {
   }
 }
 
+const COMMON_TOOLS = ["get_ci_status", "get_job_log", "list_pending_comments", "get_agent_history", "reply_to_comment", "report_ci_result"];
+const MODE_TOOLS: Record<AgentMode, string[]> = {
+  autofix: ["push_changes", "sync_with_remote"],
+  propose: ["list_proposals", "propose_fix", "checkout_proposal", "discard_proposal"],
+};
+
+export function forgeToolNames(mode: AgentMode): string[] {
+  return [...COMMON_TOOLS, ...MODE_TOOLS[mode]].map((n) => `mcp__${SERVER_NAME}__${n}`);
+}
+
 export function buildForgeServer(ctx: ToolContext) {
   const { forge, git, pr, state } = ctx;
+  const prWord = forge.name === "gitlab" ? "merge request" : "pull request";
+  const proposalCtx: ProposalContext = { forge, git, pr, proposals: ctx.proposals, dryRun: ctx.dryRun };
 
-  const tools = [
+  const common = [
     tool(
       "get_ci_status",
       "Current CI status of the pull request head commit: overall state and every job with its id, name, status and URL. Use the job id with get_job_log.",
@@ -72,7 +88,7 @@ export function buildForgeServer(ctx: ToolContext) {
 
     tool(
       "get_agent_history",
-      "Everything you (the agent) did on this pull request in earlier runs, oldest first: your commits with their messages (what changed and why) and the comments you posted (CI analyses, replies). Use it to answer requests for a summary of what you fixed and why.",
+      "Everything you (the agent) did on this pull request in earlier runs, oldest first: your commits with their messages (what changed and why) and the comments you posted (CI analyses, proposals, replies). Use it to answer requests for a summary of what you fixed and why.",
       {},
       async () => guarded(async () => text(await buildAgentHistory(forge))),
       { annotations: { readOnlyHint: true } },
@@ -80,7 +96,7 @@ export function buildForgeServer(ctx: ToolContext) {
 
     tool(
       "reply_to_comment",
-      "Post a reply to one review comment, in its thread. Call exactly once per pending comment, after any related code change has been pushed.",
+      "Post a reply to one review comment, in its thread. Call exactly once per pending comment, after the related fix has been pushed or proposed.",
       {
         comment_id: z.string().describe("Comment id from list_pending_comments"),
         body: z.string().min(1).describe("Markdown reply"),
@@ -101,21 +117,23 @@ export function buildForgeServer(ctx: ToolContext) {
 
     tool(
       "report_ci_result",
-      "Post the CI analysis on the pull request: per failing job, the root cause, whether it is caused by this PR, flaky, infrastructure or pre-existing, and what you did (fix commit sha) or recommend. Call once, at the end of CI handling.",
+      "Post the CI analysis: per failing job, the root cause, whether it is caused by this PR, flaky, infrastructure or pre-existing, and what you did (commit sha or proposal id) or recommend. Call once, at the end of CI handling.",
       { summary: z.string().min(1).describe("Markdown summary") },
       async ({ summary }) =>
         guarded(async () => {
           if (!ctx.ciTarget) return fail("There is no CI failure to report on in this run.");
           if (state.ciReported) return fail("CI result already reported in this run.");
           const body = `### CI analysis for \`${ctx.ciTarget.sha.slice(0, 8)}\`\n\n${summary}\n\n${ciMarker(ctx.ciTarget.sha, ctx.ciTarget.failedJobIds)}`;
-          const url = ctx.dryRun ? "(dry-run)" : await forge.postComment(body);
+          const url = ctx.dryRun ? "(dry-run)" : (await forge.postComment(body)).url;
           if (ctx.dryRun) console.log(`\n--- [dry-run] CI report ---\n${body}\n`);
           state.ciReported = true;
           return text(`Posted: ${url}`);
         }),
       { annotations: { openWorldHint: true } },
     ),
+  ];
 
+  const autofix = [
     tool(
       "push_changes",
       `Push the local commits to the pull request branch "${pr.sourceBranch}" (fast-forward only). Every new commit must contain the trailer line "Reviewer-Agent: true". Returns the pushed HEAD sha.`,
@@ -145,16 +163,115 @@ export function buildForgeServer(ctx: ToolContext) {
     ),
   ];
 
-  return createSdkMcpServer({ name: SERVER_NAME, version: "0.1.0", tools });
-}
+  const propose = [
+    tool(
+      "list_proposals",
+      "All fix proposals on this pull request with their id, title, status (open / applied / discarded), revision and branch.",
+      {},
+      async () =>
+        text(JSON.stringify(ctx.proposals.map(({ body: _body, ...p }) => p), null, 2)),
+      { annotations: { readOnlyHint: true } },
+    ),
 
-export const FORGE_TOOL_NAMES = [
-  "get_ci_status",
-  "get_job_log",
-  "list_pending_comments",
-  "get_agent_history",
-  "reply_to_comment",
-  "report_ci_result",
-  "push_changes",
-  "sync_with_remote",
-].map((n) => `mcp__${SERVER_NAME}__${n}`);
+    tool(
+      "propose_fix",
+      `Publish your local commits as a fix proposal for a human to approve. They are pushed to a separate branch, never to "${pr.sourceBranch}", and a proposal comment with the diff is posted.
+- New proposal: commit on "${pr.sourceBranch}", then call without proposal_id.
+- Revision: call checkout_proposal first, commit on the proposal branch, then call with proposal_id.
+Every commit must contain the trailer "Reviewer-Agent: true". Afterwards the working tree is reset to "${pr.sourceBranch}", so each proposal is independent.`,
+      {
+        title: z.string().min(1).max(120).describe("Short imperative title, e.g. 'Handle empty input in parseConfig'"),
+        trigger: z.string().min(1).describe("What prompted it: CI job and error, or reviewer comment (author + gist)"),
+        why: z.string().min(1).describe("Root cause and why this fix is right; for a revision, also what changed since the previous revision"),
+        proposal_id: z.string().optional().describe("Set to revise an existing open proposal (e.g. P2)"),
+      },
+      async ({ title, trigger, why, proposal_id }) =>
+        guarded(async () => {
+          const current = await git.currentBranch();
+          let p: Proposal;
+          let isNew: boolean;
+
+          if (proposal_id) {
+            const existing = findProposal(proposalCtx, proposal_id);
+            if (current !== existing.branch) return fail(`Call checkout_proposal ${existing.id} before revising it.`);
+            await git.assertAgentCommits(`origin/${existing.branch}..HEAD`);
+            p = existing;
+            isNew = false;
+          } else {
+            const open = ctx.proposals.filter((x) => x.status === "open").length;
+            if (open >= config.maxOpenProposals) {
+              return fail(`There are already ${open} open proposals (limit ${config.maxOpenProposals}). Revise one of them or wait for reviewers.`);
+            }
+            if (current !== pr.sourceBranch) return fail(`Commit new fixes on ${pr.sourceBranch} (currently on ${current}).`);
+            await git.assertAgentCommits(`origin/${pr.sourceBranch}..HEAD`);
+            const id = nextProposalId(ctx.proposals);
+            p = {
+              id,
+              title,
+              branch: proposalBranch(pr.number, id),
+              base: await git.git("rev-parse", `origin/${pr.sourceBranch}`),
+              head: "",
+              status: "open",
+              rev: 0,
+              commentId: "",
+              body: "",
+            };
+            isNew = true;
+          }
+
+          const head = ctx.dryRun ? await git.git("rev-parse", "HEAD") : await git.pushHead(p.branch);
+          const { stat, patch } = await git.diff(p.base, head);
+          const next: Proposal = { ...p, title, head, rev: p.rev + 1 };
+          const body = renderProposal(next, { trigger, why, stat, patch, prNumber: pr.number, prWord });
+
+          let url: string | undefined;
+          if (ctx.dryRun) {
+            console.log(`\n--- [dry-run] proposal ${next.id} ---\n${body}\n`);
+          } else if (isNew) {
+            const ref = await forge.postComment(body);
+            next.commentId = ref.id;
+            url = ref.url;
+          } else {
+            await forge.updateComment(p.commentId, body);
+            url = p.url;
+          }
+          next.body = body;
+          if (isNew) ctx.proposals.push(next);
+          else Object.assign(p, next);
+
+          await git.resetTo(pr.sourceBranch);
+          return text(`${isNew ? "Proposed" : "Updated"} ${next.id} (revision ${next.rev}) on branch ${next.branch}${url ? `: ${url}` : ""}. Working tree is back on ${pr.sourceBranch}.`);
+        }),
+      { annotations: { openWorldHint: true } },
+    ),
+
+    tool(
+      "checkout_proposal",
+      "Check out an open proposal's branch so you can revise it. Commit your changes there, then call propose_fix with its proposal_id.",
+      { proposal_id: z.string() },
+      async ({ proposal_id }) =>
+        guarded(async () => {
+          const p = findProposal(proposalCtx, proposal_id);
+          if (!(await git.isClean())) return fail("Working tree has uncommitted changes; commit or discard them first.");
+          if (!(await git.fetchBranch(p.branch))) return fail(`Branch ${p.branch} no longer exists.`);
+          await git.resetTo(p.branch);
+          return text(`On ${p.branch} (based on ${p.base.slice(0, 8)}). Diff vs base: git diff ${p.base.slice(0, 8)} HEAD`);
+        }),
+    ),
+
+    tool(
+      "discard_proposal",
+      "Discard an open proposal (deletes its branch, marks the comment as discarded). Use only when a reviewer asks for it, or when you replace it with a better proposal.",
+      { proposal_id: z.string(), reason: z.string().min(1) },
+      async ({ proposal_id, reason }) =>
+        guarded(async () => {
+          const p = findProposal(proposalCtx, proposal_id);
+          await discardProposal(proposalCtx, p, reason);
+          return text(`Discarded ${p.id}.`);
+        }),
+    ),
+  ];
+
+  const tools = [...common, ...(ctx.mode === "autofix" ? autofix : propose)];
+  return createSdkMcpServer({ name: SERVER_NAME, version: "0.2.0", tools });
+}

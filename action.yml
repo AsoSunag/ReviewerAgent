@@ -9,6 +9,12 @@ inputs:
       Token used to read the PR, post comments and push fixes. Use a GitHub App or fine-grained PAT
       if pushes by the agent must re-trigger CI (pushes made with GITHUB_TOKEN do not start workflows).
     required: true
+  mode:
+    description: >
+      "propose" (default): fixes are published as proposals that a reviewer applies with "/agent apply P<n>".
+      "autofix": the agent pushes fixes to the PR branch itself.
+    required: false
+    default: propose
   pr-number:
     description: Pull request number (only for workflow_dispatch)
     required: false
@@ -43,6 +49,7 @@ runs:
       env:
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
         AGENT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        AGENT_MODE: ${{ inputs.mode }}
         AGENT_MODEL: ${{ inputs.model }}
         AGENT_MAX_BUDGET_USD: ${{ inputs.max-budget-usd }}
         AGENT_CHECK_NAME: ${{ inputs.check-name }}

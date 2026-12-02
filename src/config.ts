@@ -12,7 +12,26 @@ function list(name: string, fallback: string[]): string[] {
   return raw.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
+export type AgentMode = "autofix" | "propose";
+
+function mode(): AgentMode {
+  const raw = (process.env.AGENT_MODE ?? "propose").trim().toLowerCase();
+  if (raw !== "autofix" && raw !== "propose") throw new Error(`AGENT_MODE must be "autofix" or "propose", got "${raw}"`);
+  return raw;
+}
+
 export const config = {
+  /**
+   * autofix: the agent commits and pushes fixes to the PR branch itself.
+   * propose: each fix is pushed to its own proposal branch and only lands on the PR branch
+   *          when a trusted reviewer comments `<commandPrefix> apply P<n>`.
+   */
+  mode: mode(),
+  /** Prefix of reviewer commands, e.g. `/agent apply P2`. */
+  commandPrefix: process.env.AGENT_COMMAND_PREFIX ?? "/agent",
+  /** propose mode: maximum number of open proposals per PR. */
+  maxOpenProposals: int("AGENT_MAX_OPEN_PROPOSALS", 5),
+
   /** Claude model used by the agent. */
   model: process.env.AGENT_MODEL ?? "claude-opus-5-5",
   effort: (process.env.AGENT_EFFORT ?? "high") as "low" | "medium" | "high" | "xhigh" | "max",

@@ -55,7 +55,14 @@ export interface CommitInfo {
   url?: string;
 }
 
+export interface CommentRef {
+  /** Id usable with Forge.updateComment. */
+  id: string;
+  url: string;
+}
+
 export interface PostedComment {
+  id: string;
   body: string;
   createdAt: string;
   url?: string;
@@ -73,7 +80,9 @@ export interface Forge {
   /** All commits of the PR, oldest first. */
   listCommits(): Promise<CommitInfo[]>;
   replyToComment(commentId: string, body: string): Promise<string>;
-  postComment(body: string): Promise<string>;
+  postComment(body: string): Promise<CommentRef>;
+  /** Replace the body of a comment the agent posted. */
+  updateComment(commentId: string, body: string): Promise<void>;
 }
 
 export function summarizeCi(jobs: CiJob[], sha: string): CiStatus {
