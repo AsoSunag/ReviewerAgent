@@ -1,0 +1,103 @@
+# Reviewer Agent
+
+An unattended pull request / merge request steward built on the
+[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript). It acts like a senior
+engineer and architect on every PR:
+
+- **CI failures**: reads the failing job logs, decides whether each failure comes from the PR,
+  is flaky, is an infrastructure problem or already existed on the target branch, fixes the ones the PR
+  caused, pushes the fix, and posts a short CI analysis.
+- **Review comments**: answers every new comment from a trusted reviewer. It implements the changes
+  it agrees with (and cites the commit), explains its reasons when it disagrees, answers questions,
+  and asks for clarification when a comment is ambiguous.
+
+Works on **GitHub** (Actions) and **GitLab** (CI + a small webhook relay).
+
+## How it works
+
+```
+trigger (PR opened, CI finished, comment posted)
+  └─ src/index.ts
+       ├─ event.ts       turns the GitHub/GitLab event into a PR number
+       ├─ forge/*        GitHub & GitLab REST adapters (PR, CI jobs, logs, comments)
+       ├─ pre-flight     nothing to do (CI green or pending, no new comments)? → exit, Claude is not called
+       ├─ git.ts         checks out the PR branch; token is passed per command, never stored in .git/config
+       └─ query()        Claude Agent SDK with the Claude Code tools (Read/Edit/Bash/…) plus an
+                         in-process MCP server "forge" (tools.ts):
+                           get_ci_status, get_job_log, list_pending_comments,
+                           reply_to_comment, report_ci_result, push_changes, sync_with_remote
+```
+
+**Not acting twice:** every comment the agent posts carries a hidden marker
+(`<!-- reviewer-agent reply-to=<id> -->` or `ci-handled sha=… jobs=…`). A comment counts as answered,
+and a CI failure as handled, once a marker for it exists. The agent never reacts to its own comments.
+Every agent commit carries the trailer `Reviewer-Agent: true`. After `AGENT_MAX_AUTOFIX_COMMITS`
+(default 5) such commits on a PR, pushing is turned off and the agent only comments.
+
+**Guardrails:**
+- Runs in `dontAsk` permission mode: only the tools it lists are allowed.
+- `git push`, `git remote`, `git config`, `curl`, `wget` and WebFetch are blocked. The only way to push is
+  the `push_changes` tool, which can only fast-forward the PR branch and checks the commit trailer.
+- Forge tokens are removed from the environment the agent's shell sees.
+- Answers only comments from trusted users: GitHub `author_association` in `OWNER, MEMBER, COLLABORATOR`;
+  GitLab Developer access or higher. Ignores bots and PRs from forks.
+- The system prompt forbids making CI pass by weakening it (skipping tests, disabling lint rules, editing CI config).
+- Limits per run: `maxTurns` and `maxBudgetUsd`.
+
+## Setup: GitHub
+
+1. Add the repository secret `ANTHROPIC_API_KEY`.
+2. Copy `templates/github/reviewer-agent.yml` to `.github/workflows/` in the watched repository. Then:
+   - set `workflow_run.workflows` to the names of your CI workflows;
+   - add the steps that install your toolchain, so the agent can run builds and tests.
+3. Pushes made with `GITHUB_TOKEN` **do not trigger new workflow runs**. To have CI re-run on the
+   agent's fixes, use a GitHub App token (commented-out step in the template) or a fine-grained PAT.
+
+Manual run: *Actions → Reviewer Agent → Run workflow* with a PR number.
+
+## Setup: GitLab
+
+1. Create a project access token (role Developer, scopes `api` and `write_repository`). Add it as the masked
+   CI/CD variable `AGENT_GITLAB_TOKEN`, and add `ANTHROPIC_API_KEY` as well.
+2. `include:` `templates/gitlab/reviewer-agent.gitlab-ci.yml` in your `.gitlab-ci.yml`, and add the toolchain
+   your project needs to its `before_script`. The job runs in the `.post` stage of merge request pipelines,
+   so it sees the final CI result.
+3. GitLab CI cannot start on comments, so deploy the relay for that (any small container host):
+   ```bash
+   GITLAB_RELAY_SECRET=… GITLAB_TRIGGER_TOKEN=… GITLAB_API_URL=https://gitlab.example.com/api/v4 \
+     node dist/relay/gitlab-relay.js
+   ```
+   Add a project webhook pointing at it (trigger: *Comments*, secret token = `GITLAB_RELAY_SECRET`).
+   The relay starts a pipeline with `AGENT_EVENT=review_comment` and `AGENT_MR_IID`. Add the rule
+   `if: $AGENT_EVENT → when: never` to your other jobs so those pipelines run only the agent.
+
+## Configuration (env)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AGENT_MODEL` | `claude-opus-5-5` | Claude model |
+| `AGENT_EFFORT` | `high` | `low`…`max` |
+| `AGENT_MAX_TURNS` | `80` | Agent turn limit per run |
+| `AGENT_MAX_BUDGET_USD` | `5` | Cost ceiling per run |
+| `AGENT_MAX_AUTOFIX_COMMITS` | `5` | Loop guard: agent commits per PR before pushing is turned off |
+| `AGENT_MENTION` | _(unset)_ | Answer only comments containing this text, e.g. `@reviewer-agent` |
+| `AGENT_TRUSTED_ASSOCIATIONS` | `OWNER,MEMBER,COLLABORATOR` | GitHub authors whose comments the agent answers |
+| `AGENT_GITLAB_MIN_ACCESS_LEVEL` | `30` | GitLab minimum access level |
+| `AGENT_CHECK_NAME` | `reviewer-agent` | The agent's own job name, left out of the CI status |
+| `AGENT_WORKDIR` | cwd | Checkout of the watched repository |
+| `AGENT_DRY_RUN` | `false` | Print comments and pushes instead of performing them |
+
+The agent loads the watched repository's `CLAUDE.md` / `.claude/settings.json` (`settingSources: ["project"]`),
+so you can describe project conventions and test commands there.
+
+## Local testing
+
+```bash
+npm ci && npm run build
+cd /path/to/checkout-of-watched-repo
+GITHUB_REPOSITORY=owner/repo GITHUB_TOKEN=… ANTHROPIC_API_KEY=… \
+  node /path/to/ReviewerAgent/dist/index.js --platform github --pr 123 --dry-run
+```
+
+`--dry-run` prints replies, CI reports and pushes instead of performing them. It still checks out
+the PR branch and may make local commits. `--no-checkout` uses the current checkout as is.

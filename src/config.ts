@@ -1,0 +1,49 @@
+function int(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new Error(`${name} must be a number, got "${raw}"`);
+  return n;
+}
+
+function list(name: string, fallback: string[]): string[] {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+export const config = {
+  /** Claude model used by the agent. */
+  model: process.env.AGENT_MODEL ?? "claude-opus-5-5",
+  effort: (process.env.AGENT_EFFORT ?? "high") as "low" | "medium" | "high" | "xhigh" | "max",
+  maxTurns: int("AGENT_MAX_TURNS", 80),
+  maxBudgetUsd: int("AGENT_MAX_BUDGET_USD", 5),
+
+  /** Directory containing the checked-out repository the agent works on. */
+  workdir: process.env.AGENT_WORKDIR ?? process.cwd(),
+
+  /** Stop pushing CI fixes once the agent has made this many commits on the PR (loop guard). */
+  maxAutofixCommits: int("AGENT_MAX_AUTOFIX_COMMITS", 5),
+
+  /** Name of the agent's own CI check/job, excluded from CI status. */
+  selfCheckName: process.env.AGENT_CHECK_NAME ?? "reviewer-agent",
+
+  /** If set (e.g. "@reviewer-agent"), only comments containing this text are answered. */
+  mentionTrigger: process.env.AGENT_MENTION?.trim() || undefined,
+
+  /** GitHub author_association values whose comments the agent acts on. */
+  trustedAssociations: list("AGENT_TRUSTED_ASSOCIATIONS", ["OWNER", "MEMBER", "COLLABORATOR"]),
+
+  /** Minimum GitLab access level (30 = Developer) for comments the agent acts on. */
+  gitlabMinAccessLevel: int("AGENT_GITLAB_MIN_ACCESS_LEVEL", 30),
+
+  /** Number of log lines returned by default when reading a CI job log. */
+  defaultLogTail: int("AGENT_LOG_TAIL", 400),
+
+  gitAuthorName: process.env.AGENT_GIT_NAME ?? "reviewer-agent[bot]",
+  gitAuthorEmail: process.env.AGENT_GIT_EMAIL ?? "reviewer-agent@users.noreply.github.com",
+};
+
+/** Hidden marker put on every comment the agent posts. */
+export const MARKER_PREFIX = "<!-- reviewer-agent";
+export const COMMIT_TRAILER = "Reviewer-Agent: true";

@@ -1,0 +1,38 @@
+# Include from the watched project's .gitlab-ci.yml:
+#
+#   include:
+#     - remote: https://raw.githubusercontent.com/AsoSunag/ReviewerAgent/main/templates/gitlab/reviewer-agent.gitlab-ci.yml
+#
+# Required CI/CD variables (masked):
+#   ANTHROPIC_API_KEY
+#   AGENT_GITLAB_TOKEN   project access token, role Developer+, scopes: api, write_repository
+#
+# Comment-triggered runs come from the webhook relay (src/relay/gitlab-relay.ts) which starts a
+# pipeline with AGENT_EVENT=review_comment. Add this rule to your other jobs so those pipelines
+# only run the agent:
+#   rules:
+#     - if: $AGENT_EVENT
+#       when: never
+
+reviewer-agent:
+  # .post runs after every other stage, so the agent sees the final CI result of the MR pipeline.
+  stage: .post
+  image: node:24
+  resource_group: reviewer-agent-$CI_MERGE_REQUEST_IID$AGENT_MR_IID
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: always
+    - if: $AGENT_EVENT && $AGENT_MR_IID
+      when: always
+  variables:
+    GIT_DEPTH: "0"
+    AGENT_CHECK_NAME: reviewer-agent
+    AGENT_WORKDIR: $CI_PROJECT_DIR
+  before_script:
+    # Install whatever the project needs so the agent can build and run tests here.
+    - git clone --depth 1 https://github.com/AsoSunag/ReviewerAgent.git /opt/reviewer-agent
+    - (cd /opt/reviewer-agent && npm ci && npm run build)
+  script:
+    - node /opt/reviewer-agent/dist/index.js
+  allow_failure: true
+  timeout: 45m

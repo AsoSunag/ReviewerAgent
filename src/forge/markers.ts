@@ -1,0 +1,39 @@
+import { config, MARKER_PREFIX } from "../config.js";
+
+export function isAgentBody(body: string | null | undefined): boolean {
+  return !!body && body.includes(MARKER_PREFIX);
+}
+
+export function replyMarker(commentId: string): string {
+  return `${MARKER_PREFIX} reply-to=${commentId} -->`;
+}
+
+export function ciMarker(sha: string, failedJobs: string[]): string {
+  return `${MARKER_PREFIX} ci-handled sha=${sha} jobs=${[...failedJobs].sort().join(",")} -->`;
+}
+
+/** Ids of comments the agent has already replied to, read from its markers. */
+export function answeredIds(bodies: string[]): Set<string> {
+  const ids = new Set<string>();
+  for (const body of bodies) {
+    if (!isAgentBody(body)) continue;
+    for (const m of body.matchAll(/reply-to=(\S+) -->/g)) if (m[1]) ids.add(m[1]);
+  }
+  return ids;
+}
+
+/** Whether the agent already reported on this exact set of failed jobs for this commit. */
+export function ciAlreadyHandled(bodies: string[], sha: string, failedJobs: string[]): boolean {
+  const marker = ciMarker(sha, failedJobs);
+  return bodies.some((b) => b.includes(marker));
+}
+
+export function mentionMatches(body: string): boolean {
+  return !config.mentionTrigger || body.toLowerCase().includes(config.mentionTrigger.toLowerCase());
+}
+
+export function quote(body: string, author: string): string {
+  const firstLines = body.trim().split(/\r?\n/).slice(0, 4);
+  const more = body.trim().split(/\r?\n/).length > 4 ? "\n> …" : "";
+  return `> **@${author}**: ` + firstLines.join("\n> ") + more;
+}

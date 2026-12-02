@@ -1,0 +1,305 @@
+import { config, MARKER_PREFIX } from "../config.js";
+import { HttpError, request } from "./http.js";
+import {
+  summarizeCi,
+  tail,
+  type CiJob,
+  type CiStatus,
+  type Forge,
+  type JobStatus,
+  type PullRequestInfo,
+  type ReviewComment,
+} from "./types.js";
+import { isAgentBody, answeredIds, replyMarker, quote, mentionMatches } from "./markers.js";
+
+interface GhUser {
+  login: string;
+  type: string;
+}
+interface GhReviewComment {
+  id: number;
+  in_reply_to_id?: number;
+  user: GhUser | null;
+  body: string;
+  created_at: string;
+  html_url: string;
+  path: string;
+  line: number | null;
+  original_line: number | null;
+  diff_hunk: string;
+  author_association: string;
+}
+interface GhIssueComment {
+  id: number;
+  user: GhUser | null;
+  body: string;
+  created_at: string;
+  html_url: string;
+  author_association: string;
+}
+interface GhReview {
+  id: number;
+  user: GhUser | null;
+  body: string | null;
+  state: string;
+  submitted_at: string;
+  html_url: string;
+  author_association: string;
+}
+
+export class GitHubForge implements Forge {
+  readonly name = "github" as const;
+  private readonly api: string;
+  private readonly repo: string;
+  private readonly token: string;
+  private headSha?: string;
+  private reviewRoot = new Map<string, number>();
+
+  constructor(private readonly prNumber: number) {
+    this.api = process.env.GITHUB_API_URL ?? "https://api.github.com";
+    const repo = process.env.GITHUB_REPOSITORY;
+    const token = process.env.AGENT_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN;
+    if (!repo) throw new Error("GITHUB_REPOSITORY is not set");
+    if (!token) throw new Error("GITHUB_TOKEN (or AGENT_GITHUB_TOKEN) is not set");
+    this.repo = repo;
+    this.token = token;
+  }
+
+  private headers(accept = "application/vnd.github+json"): Record<string, string> {
+    return {
+      Authorization: `Bearer ${this.token}`,
+      Accept: accept,
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "reviewer-agent",
+    };
+  }
+
+  private async get<T>(path: string): Promise<T> {
+    const res = await request(`${this.api}${path}`, { headers: this.headers() });
+    return (await res.json()) as T;
+  }
+
+  private async post<T>(path: string, body: unknown): Promise<T> {
+    const res = await request(`${this.api}${path}`, {
+      method: "POST",
+      headers: { ...this.headers(), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return (await res.json()) as T;
+  }
+
+  private async paginate<T>(path: string, pick?: (page: any) => T[]): Promise<T[]> {
+    const out: T[] = [];
+    let url: string | null = `${this.api}${path}${path.includes("?") ? "&" : "?"}per_page=100`;
+    while (url) {
+      const res: Response = await request(url, { headers: this.headers() });
+      const data: unknown = await res.json();
+      out.push(...(pick ? pick(data) : (data as T[])));
+      const next: RegExpMatchArray | null | undefined = res.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/);
+      url = next?.[1] ?? null;
+    }
+    return out;
+  }
+
+  /** Resolve the PR(s) whose head is `sha` (used for workflow_run / check_suite events). */
+  static async findPrForSha(sha: string): Promise<number | undefined> {
+    const api = process.env.GITHUB_API_URL ?? "https://api.github.com";
+    const token = process.env.AGENT_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN;
+    const res = await request(`${api}/repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/pulls`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "reviewer-agent" },
+    });
+    const prs = (await res.json()) as { number: number; state: string }[];
+    return prs.find((p) => p.state === "open")?.number;
+  }
+
+  async getPullRequest(): Promise<PullRequestInfo> {
+    const pr = await this.get<any>(`/repos/${this.repo}/pulls/${this.prNumber}`);
+    this.headSha = pr.head.sha;
+    return {
+      number: pr.number,
+      title: pr.title,
+      body: pr.body ?? "",
+      author: pr.user?.login ?? "unknown",
+      sourceBranch: pr.head.ref,
+      targetBranch: pr.base.ref,
+      headSha: pr.head.sha,
+      webUrl: pr.html_url,
+      isFork: pr.head.repo?.full_name !== pr.base.repo.full_name,
+      isDraft: !!pr.draft,
+      state: pr.state,
+    };
+  }
+
+  async getCiStatus(): Promise<CiStatus> {
+    const sha = this.headSha ?? (await this.getPullRequest()).headSha;
+    const jobs: CiJob[] = [];
+
+    const runs = await this.paginate<any>(`/repos/${this.repo}/commits/${sha}/check-runs`, (p) => p.check_runs);
+    for (const run of runs) {
+      if (run.name === config.selfCheckName) continue;
+      jobs.push({ id: `check:${run.id}`, name: run.name, status: mapCheck(run.status, run.conclusion), url: run.html_url });
+    }
+
+    const combined = await this.get<any>(`/repos/${this.repo}/commits/${sha}/status`);
+    for (const s of combined.statuses ?? []) {
+      if (s.context === config.selfCheckName) continue;
+      const status: JobStatus = s.state === "success" ? "success" : s.state === "pending" ? "pending" : "failure";
+      jobs.push({ id: `status:${s.id}`, name: s.context, status, url: s.target_url ?? undefined });
+    }
+    return summarizeCi(jobs, sha);
+  }
+
+  async getJobLog(jobId: string, tailLines: number): Promise<string> {
+    const [kind, id] = jobId.split(":");
+    if (kind === "status") {
+      return "This is a commit status from an external CI system; its logs are not available through the GitHub API. Open the job URL from get_ci_status or reproduce the failure locally.";
+    }
+    if (kind !== "check" || !id) throw new Error(`Unknown job id ${jobId}`);
+    try {
+      // For GitHub Actions, the check run id is the workflow job id.
+      const res = await request(`${this.api}/repos/${this.repo}/actions/jobs/${id}/logs`, { headers: this.headers() });
+      return tail(await res.text(), tailLines);
+    } catch (err) {
+      if (!(err instanceof HttpError) || (err.status !== 404 && err.status !== 410)) throw err;
+    }
+    // Third-party check: fall back to the check run output.
+    const run = await this.get<any>(`/repos/${this.repo}/check-runs/${id}`);
+    const parts = [run.output?.title, run.output?.summary, run.output?.text].filter(Boolean);
+    const annotations = run.output?.annotations_count
+      ? await this.get<any[]>(`/repos/${this.repo}/check-runs/${id}/annotations`)
+      : [];
+    for (const a of annotations) parts.push(`${a.path}:${a.start_line} [${a.annotation_level}] ${a.message}`);
+    return tail(parts.join("\n\n") || "No output available for this check.", tailLines);
+  }
+
+  async listAgentComments(): Promise<string[]> {
+    const [rc, ic] = await Promise.all([
+      this.paginate<GhReviewComment>(`/repos/${this.repo}/pulls/${this.prNumber}/comments`),
+      this.paginate<GhIssueComment>(`/repos/${this.repo}/issues/${this.prNumber}/comments`),
+    ]);
+    return [...rc, ...ic].map((c) => c.body ?? "").filter(isAgentBody);
+  }
+
+  async listPendingComments(): Promise<ReviewComment[]> {
+    const [reviewComments, issueComments, reviews] = await Promise.all([
+      this.paginate<GhReviewComment>(`/repos/${this.repo}/pulls/${this.prNumber}/comments`),
+      this.paginate<GhIssueComment>(`/repos/${this.repo}/issues/${this.prNumber}/comments`),
+      this.paginate<GhReview>(`/repos/${this.repo}/pulls/${this.prNumber}/reviews`),
+    ]);
+    const answered = answeredIds([...reviewComments, ...issueComments].map((c) => c.body ?? ""));
+    const isCandidate = (c: { user: GhUser | null; body: string | null; author_association: string }) =>
+      !!c.body?.trim() &&
+      !isAgentBody(c.body) &&
+      c.user?.type !== "Bot" &&
+      config.trustedAssociations.includes(c.author_association) &&
+      mentionMatches(c.body);
+
+    const pending: ReviewComment[] = [];
+
+    const byRoot = new Map<number, GhReviewComment[]>();
+    for (const c of reviewComments) {
+      const root = c.in_reply_to_id ?? c.id;
+      byRoot.set(root, [...(byRoot.get(root) ?? []), c]);
+    }
+    for (const [root, thread] of byRoot) {
+      thread.sort((a, b) => a.created_at.localeCompare(b.created_at));
+      thread.forEach((c, i) => {
+        const id = `rc:${c.id}`;
+        if (!isCandidate(c) || answered.has(id)) return;
+        // Ignore if the agent already replied later in the same thread.
+        if (thread.slice(i + 1).some((later) => isAgentBody(later.body))) return;
+        this.reviewRoot.set(id, root);
+        pending.push({
+          id,
+          kind: "inline",
+          author: c.user?.login ?? "unknown",
+          body: c.body,
+          createdAt: c.created_at,
+          url: c.html_url,
+          path: c.path,
+          line: c.line ?? c.original_line ?? undefined,
+          diffHunk: c.diff_hunk,
+          thread: thread.slice(0, i).map((t) => ({ author: t.user?.login ?? "unknown", body: t.body })),
+        });
+      });
+    }
+
+    const sortedIssue = [...issueComments].sort((a, b) => a.created_at.localeCompare(b.created_at));
+    sortedIssue.forEach((c, i) => {
+      const id = `ic:${c.id}`;
+      if (!isCandidate(c) || answered.has(id)) return;
+      pending.push({
+        id,
+        kind: "conversation",
+        author: c.user?.login ?? "unknown",
+        body: c.body,
+        createdAt: c.created_at,
+        url: c.html_url,
+        thread: sortedIssue.slice(Math.max(0, i - 5), i).map((t) => ({ author: t.user?.login ?? "unknown", body: t.body })),
+      });
+    });
+
+    for (const r of reviews) {
+      const id = `rv:${r.id}`;
+      if (!isCandidate(r) || answered.has(id)) continue;
+      pending.push({
+        id,
+        kind: "review",
+        author: r.user?.login ?? "unknown",
+        body: `[review: ${r.state}] ${r.body}`,
+        createdAt: r.submitted_at,
+        url: r.html_url,
+        thread: [],
+      });
+    }
+
+    return pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async replyToComment(commentId: string, body: string): Promise<string> {
+    const [kind, raw] = commentId.split(":");
+    const marked = `${body}\n\n${replyMarker(commentId)}`;
+    if (kind === "rc") {
+      const root = this.reviewRoot.get(commentId) ?? Number(raw);
+      const res = await this.post<{ html_url: string }>(
+        `/repos/${this.repo}/pulls/${this.prNumber}/comments/${root}/replies`,
+        { body: marked },
+      );
+      return res.html_url;
+    }
+    if (kind === "ic" || kind === "rv") {
+      const original =
+        kind === "ic"
+          ? await this.get<GhIssueComment>(`/repos/${this.repo}/issues/comments/${raw}`)
+          : await this.get<GhReview>(`/repos/${this.repo}/pulls/${this.prNumber}/reviews/${raw}`);
+      const header = `${quote(original.body ?? "", original.user?.login ?? "unknown")}\n\n`;
+      const res = await this.post<{ html_url: string }>(`/repos/${this.repo}/issues/${this.prNumber}/comments`, {
+        body: header + marked,
+      });
+      return res.html_url;
+    }
+    throw new Error(`Unknown comment id ${commentId}`);
+  }
+
+  async postComment(body: string): Promise<string> {
+    const text = body.includes(MARKER_PREFIX) ? body : `${body}\n\n${MARKER_PREFIX} -->`;
+    const res = await this.post<{ html_url: string }>(`/repos/${this.repo}/issues/${this.prNumber}/comments`, { body: text });
+    return res.html_url;
+  }
+}
+
+function mapCheck(status: string, conclusion: string | null): JobStatus {
+  if (status !== "completed") return "pending";
+  switch (conclusion) {
+    case "success":
+    case "neutral":
+      return "success";
+    case "skipped":
+      return "skipped";
+    case "cancelled":
+    case "stale":
+      return "cancelled";
+    default:
+      return "failure"; // failure, timed_out, action_required, startup_failure
+  }
+}

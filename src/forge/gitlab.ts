@@ -1,0 +1,218 @@
+import { config, MARKER_PREFIX } from "../config.js";
+import { HttpError, request } from "./http.js";
+import { answeredIds, isAgentBody, mentionMatches, replyMarker } from "./markers.js";
+import {
+  summarizeCi,
+  tail,
+  type CiJob,
+  type CiStatus,
+  type Forge,
+  type JobStatus,
+  type PullRequestInfo,
+  type ReviewComment,
+} from "./types.js";
+
+interface GlNote {
+  id: number;
+  body: string;
+  system: boolean;
+  author: { id: number; username: string };
+  created_at: string;
+  resolvable?: boolean;
+  resolved?: boolean;
+  position?: { new_path?: string; old_path?: string; new_line?: number | null; old_line?: number | null };
+}
+interface GlDiscussion {
+  id: string;
+  individual_note: boolean;
+  notes: GlNote[];
+}
+
+export class GitLabForge implements Forge {
+  readonly name = "gitlab" as const;
+  private readonly api: string;
+  private readonly project: string;
+  private readonly token: string;
+  private mr?: any;
+  private accessCache = new Map<number, number>();
+
+  constructor(private readonly mrIid: number) {
+    this.api = process.env.CI_API_V4_URL ?? process.env.GITLAB_API_URL ?? "https://gitlab.com/api/v4";
+    const project = process.env.CI_PROJECT_ID ?? process.env.GITLAB_PROJECT_ID;
+    const token = process.env.AGENT_GITLAB_TOKEN ?? process.env.GITLAB_TOKEN;
+    if (!project) throw new Error("CI_PROJECT_ID (or GITLAB_PROJECT_ID) is not set");
+    if (!token) throw new Error("GITLAB_TOKEN (or AGENT_GITLAB_TOKEN) is not set");
+    this.project = encodeURIComponent(project);
+    this.token = token;
+  }
+
+  private headers(): Record<string, string> {
+    return { "PRIVATE-TOKEN": this.token, "User-Agent": "reviewer-agent" };
+  }
+
+  private get base(): string {
+    return `${this.api}/projects/${this.project}`;
+  }
+
+  private async get<T>(path: string): Promise<T> {
+    const res = await request(`${this.base}${path}`, { headers: this.headers() });
+    return (await res.json()) as T;
+  }
+
+  private async post<T>(path: string, body: unknown): Promise<T> {
+    const res = await request(`${this.base}${path}`, {
+      method: "POST",
+      headers: { ...this.headers(), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return (await res.json()) as T;
+  }
+
+  private async paginate<T>(path: string): Promise<T[]> {
+    const out: T[] = [];
+    let page = "1";
+    while (page) {
+      const sep = path.includes("?") ? "&" : "?";
+      const res = await request(`${this.base}${path}${sep}per_page=100&page=${page}`, { headers: this.headers() });
+      out.push(...((await res.json()) as T[]));
+      page = res.headers.get("x-next-page") ?? "";
+    }
+    return out;
+  }
+
+  private async loadMr(): Promise<any> {
+    this.mr ??= await this.get<any>(`/merge_requests/${this.mrIid}`);
+    return this.mr;
+  }
+
+  async getPullRequest(): Promise<PullRequestInfo> {
+    const mr = await this.loadMr();
+    return {
+      number: mr.iid,
+      title: mr.title,
+      body: mr.description ?? "",
+      author: mr.author?.username ?? "unknown",
+      sourceBranch: mr.source_branch,
+      targetBranch: mr.target_branch,
+      headSha: mr.sha,
+      webUrl: mr.web_url,
+      isFork: mr.source_project_id !== mr.target_project_id,
+      isDraft: !!(mr.draft ?? mr.work_in_progress),
+      state: mr.state,
+    };
+  }
+
+  async getCiStatus(): Promise<CiStatus> {
+    const mr = await this.loadMr();
+    let pipelineId: number | undefined = mr.head_pipeline?.id;
+    let sha: string = mr.head_pipeline?.sha ?? mr.sha;
+    if (!pipelineId) {
+      const pipelines = await this.get<{ id: number; sha: string }[]>(`/merge_requests/${this.mrIid}/pipelines`);
+      pipelineId = pipelines[0]?.id;
+      sha = pipelines[0]?.sha ?? sha;
+    }
+    if (!pipelineId) return summarizeCi([], sha);
+
+    const ownJobId = Number(process.env.CI_JOB_ID);
+    const raw = await this.paginate<any>(`/pipelines/${pipelineId}/jobs`);
+    const jobs: CiJob[] = raw
+      .filter((j) => j.id !== ownJobId && j.name !== config.selfCheckName)
+      .map((j) => ({
+        id: String(j.id),
+        name: `${j.stage}/${j.name}`,
+        status: mapJob(j.status),
+        url: j.web_url,
+        allowFailure: !!j.allow_failure,
+      }));
+    return summarizeCi(jobs, sha);
+  }
+
+  async getJobLog(jobId: string, tailLines: number): Promise<string> {
+    const res = await request(`${this.base}/jobs/${encodeURIComponent(jobId)}/trace`, { headers: this.headers() });
+    return tail(await res.text(), tailLines);
+  }
+
+  private async accessLevel(userId: number): Promise<number> {
+    const cached = this.accessCache.get(userId);
+    if (cached !== undefined) return cached;
+    let level = 0;
+    try {
+      level = (await this.get<{ access_level: number }>(`/members/all/${userId}`)).access_level;
+    } catch (err) {
+      if (!(err instanceof HttpError && err.status === 404)) throw err;
+    }
+    this.accessCache.set(userId, level);
+    return level;
+  }
+
+  private async discussions(): Promise<GlDiscussion[]> {
+    return this.paginate<GlDiscussion>(`/merge_requests/${this.mrIid}/discussions`);
+  }
+
+  async listAgentComments(): Promise<string[]> {
+    return (await this.discussions()).flatMap((d) => d.notes.map((n) => n.body)).filter(isAgentBody);
+  }
+
+  async listPendingComments(): Promise<ReviewComment[]> {
+    const mr = await this.loadMr();
+    const discussions = await this.discussions();
+    const answered = answeredIds(discussions.flatMap((d) => d.notes.map((n) => n.body)));
+    const pending: ReviewComment[] = [];
+
+    for (const d of discussions) {
+      const notes = d.notes.filter((n) => !n.system);
+      for (const [i, n] of notes.entries()) {
+        const id = `note:${d.id}:${n.id}`;
+        if (!n.body?.trim() || isAgentBody(n.body) || answered.has(id)) continue;
+        if (n.resolvable && n.resolved) continue;
+        if (!mentionMatches(n.body)) continue;
+        if (notes.slice(i + 1).some((later) => isAgentBody(later.body))) continue;
+        if ((await this.accessLevel(n.author.id)) < config.gitlabMinAccessLevel) continue;
+        pending.push({
+          id,
+          kind: n.position ? "inline" : "conversation",
+          author: n.author.username,
+          body: n.body,
+          createdAt: n.created_at,
+          url: `${mr.web_url}#note_${n.id}`,
+          path: n.position?.new_path ?? n.position?.old_path,
+          line: n.position?.new_line ?? n.position?.old_line ?? undefined,
+          thread: notes.slice(0, i).map((t) => ({ author: t.author.username, body: t.body })),
+        });
+      }
+    }
+    return pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async replyToComment(commentId: string, body: string): Promise<string> {
+    const [kind, discussionId] = commentId.split(":");
+    if (kind !== "note" || !discussionId) throw new Error(`Unknown comment id ${commentId}`);
+    const note = await this.post<{ id: number }>(`/merge_requests/${this.mrIid}/discussions/${discussionId}/notes`, {
+      body: `${body}\n\n${replyMarker(commentId)}`,
+    });
+    return `${(await this.loadMr()).web_url}#note_${note.id}`;
+  }
+
+  async postComment(body: string): Promise<string> {
+    const text = body.includes(MARKER_PREFIX) ? body : `${body}\n\n${MARKER_PREFIX} -->`;
+    const note = await this.post<{ id: number }>(`/merge_requests/${this.mrIid}/notes`, { body: text });
+    return `${(await this.loadMr()).web_url}#note_${note.id}`;
+  }
+}
+
+function mapJob(status: string): JobStatus {
+  switch (status) {
+    case "success":
+      return "success";
+    case "failed":
+      return "failure";
+    case "canceled":
+    case "canceling":
+      return "cancelled";
+    case "skipped":
+    case "manual":
+      return "skipped";
+    default:
+      return "pending"; // created, pending, running, preparing, waiting_for_resource, scheduled
+  }
+}
