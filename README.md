@@ -167,6 +167,14 @@ and a CI failure as handled, once a marker for it exists. The agent never reacts
 Every agent commit carries the trailer `Reviewer-Agent: true`. After `AGENT_MAX_AUTOFIX_COMMITS`
 (default 5) such commits on a PR, pushing is turned off and the agent only comments.
 
+**Working with the Claude code review:** comments from the bots in `AGENT_TRUSTED_BOTS` (default
+`claude[bot]`, the Claude GitHub App's code review) are handled like a trusted reviewer's: the agent checks each
+finding against the code, then fixes or proposes a fix, or explains why it is a false positive. Bots never need the
+`AGENT_MENTION` text and can never apply or discard a proposal. To stop *fix → push → review again → fix …*,
+the agent's replies to bot comments record the PR head commit (`bot-round=<sha>`). After
+`AGENT_MAX_BOT_ROUNDS` (default 3) distinct commits, new bot comments are ignored, with one notice on the PR;
+comments from people are still answered.
+
 **Guardrails:**
 - Runs in `dontAsk` permission mode: only the tools it lists are allowed.
 - `git push`, `git remote`, `git config`, `git worktree`, `gh`, `glab`, `curl`, `wget` and WebFetch are blocked. The agent can push only
@@ -174,7 +182,7 @@ Every agent commit carries the trailer `Reviewer-Agent: true`. After `AGENT_MAX_
   push to its own proposal branches. Both check the commit trailer.
 - Forge tokens are removed from the environment the agent's shell sees.
 - Answers only comments from trusted users: GitHub `author_association` in `OWNER, MEMBER, COLLABORATOR`;
-  GitLab Developer access or higher. Ignores bots and PRs from forks.
+  GitLab Developer access or higher, plus the bots in `AGENT_TRUSTED_BOTS` (GitHub only). Ignores other bots and PRs from forks.
 - The system prompt forbids making CI pass by weakening it (skipping tests, disabling lint rules, editing CI config).
 - Limits per run: `maxTurns` and `maxBudgetUsd`.
 
@@ -219,6 +227,8 @@ Manual run: *Actions → Reviewer Agent → Run workflow* with a PR number.
 | `AGENT_MAX_AUTOFIX_COMMITS` | `5` | Autofix loop guard: agent commits per PR before pushing is turned off |
 | `AGENT_MENTION` | _(unset)_ | Answer only comments containing this text, e.g. `@reviewer-agent` |
 | `AGENT_TRUSTED_ASSOCIATIONS` | `OWNER,MEMBER,COLLABORATOR` | GitHub authors whose comments the agent answers |
+| `AGENT_TRUSTED_BOTS` | `claude[bot]` | GitHub bots whose review comments the agent acts on (set but empty = none) |
+| `AGENT_MAX_BOT_ROUNDS` | `3` | Bot review loop guard: PR head commits on which the agent answers bot comments |
 | `AGENT_GITLAB_MIN_ACCESS_LEVEL` | `30` | GitLab minimum access level |
 | `AGENT_CHECK_NAME` | `reviewer-agent` | The agent's own job name, left out of the CI status |
 | `AGENT_WORKDIR` | cwd | Checkout of the watched repository |

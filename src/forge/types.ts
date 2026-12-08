@@ -44,6 +44,8 @@ export interface ReviewComment {
   path?: string;
   line?: number;
   diffHunk?: string;
+  /** Posted by a trusted bot (automated review), not a human. */
+  fromBot?: boolean;
   /** Earlier messages in the same thread, oldest first (for context). */
   thread: { author: string; body: string }[];
 }
@@ -73,7 +75,7 @@ export interface Forge {
   getPullRequest(): Promise<PullRequestInfo>;
   getCiStatus(): Promise<CiStatus>;
   getJobLog(jobId: string, tailLines: number): Promise<string>;
-  /** Review comments by trusted humans that the agent has not answered yet. */
+  /** Review comments by trusted humans (and trusted bots) that the agent has not answered yet. */
   listPendingComments(): Promise<ReviewComment[]>;
   /** Comments previously posted by the agent on this PR. */
   listAgentComments(): Promise<PostedComment[]>;

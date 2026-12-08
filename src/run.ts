@@ -3,8 +3,8 @@ import { config } from "./config.js";
 import type { EventKind, Platform } from "./event.js";
 import { GitHubForge } from "./forge/github.js";
 import { GitLabForge } from "./forge/gitlab.js";
-import { ciAlreadyHandled, ciMarker } from "./forge/markers.js";
-import type { Forge } from "./forge/types.js";
+import { BOT_CAP_MARKER, botRounds, ciAlreadyHandled, ciMarker } from "./forge/markers.js";
+import type { Forge, ReviewComment } from "./forge/types.js";
 import { Git } from "./git.js";
 import { buildAgentHistory } from "./history.js";
 import { buildSystemPrompt, buildUserPrompt, SUMMARY_INSTRUCTIONS } from "./prompt.js";
@@ -76,23 +76,40 @@ export async function runOnce(o: RunOptions): Promise<RunResult> {
     return { outcome: "idle", exitCode: 0, proposals: [], prUrl: pr.webUrl };
   }
 
-  const [ci, allPending, agentComments] = await Promise.all([
+  const [ci, listed, agentComments] = await Promise.all([
     forge.getCiStatus(),
     forge.listPendingComments(),
     forge.listAgentComments(),
   ]);
   const agentBodies = agentComments.map((c) => c.body);
+
+  // Loop guard: fix → push → bot reviews again → fix … Rounds are counted per head commit.
+  let allPending = listed;
+  const rounds = botRounds(agentBodies);
+  const botPending = listed.filter((c) => c.fromBot);
+  if (botPending.length && rounds.size >= config.maxBotRounds && !rounds.has(pr.headSha)) {
+    allPending = listed.filter((c) => !c.fromBot);
+    log(`Ignoring ${botPending.length} bot comment(s): ${rounds.size} bot review round(s) already handled (limit ${config.maxBotRounds}).`);
+    if (!o.dryRun && !agentBodies.some((b) => b.includes(BOT_CAP_MARKER))) {
+      await forge.postComment(
+        `The reviewer agent has handled ${rounds.size} rounds of automated review on this pull request ` +
+          `(limit \`AGENT_MAX_BOT_ROUNDS\` = ${config.maxBotRounds}). It now ignores new comments from ` +
+          `${[...new Set(botPending.map((c) => `@${c.author}`))].join(", ")}; comments from people are still answered.\n\n${BOT_CAP_MARKER}`,
+      );
+    }
+  }
   const proposals = parseProposals(agentComments);
   const failedJobIds = ci.jobs.filter((j) => j.status === "failure" && !j.allowFailure).map((j) => j.id);
   let ciNeedsAction = ci.state === "failure" && !ciAlreadyHandled(agentBodies, ci.sha, failedJobIds);
 
   // In propose mode, "apply" / "discard" commands are executed by code, never by the model.
-  const isDecision = (body: string) => {
-    const cmd = config.mode === "propose" ? parseCommand(body) : undefined;
+  // Only people can approve: a bot comment is never a decision, whatever it says.
+  const isDecision = (c: ReviewComment) => {
+    const cmd = config.mode === "propose" && !c.fromBot ? parseCommand(c.body) : undefined;
     return !!cmd && cmd.action !== "revise";
   };
-  const decisions = allPending.filter((c) => isDecision(c.body));
-  const comments = allPending.filter((c) => !isDecision(c.body));
+  const decisions = allPending.filter(isDecision);
+  const comments = allPending.filter((c) => !isDecision(c));
   const idle = (): RunResult => ({ outcome: "idle", exitCode: 0, proposals, prUrl: pr.webUrl });
 
   if (!ciNeedsAction && comments.length === 0 && decisions.length === 0) {

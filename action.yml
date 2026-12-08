@@ -34,6 +34,16 @@ inputs:
     description: If set (e.g. "@reviewer-agent"), only answer comments containing this text
     required: false
     default: ""
+  trusted-bots:
+    description: >
+      Comma-separated GitHub bot logins whose review comments the agent acts on, like a trusted reviewer's.
+      Empty = trust no bot. Bots can never apply or discard proposals.
+    required: false
+    default: claude[bot]
+  max-bot-rounds:
+    description: "Loop guard: bot review rounds (one per PR head commit) the agent handles per PR"
+    required: false
+    default: "3"
 runs:
   using: composite
   steps:
@@ -54,5 +64,7 @@ runs:
         AGENT_MAX_BUDGET_USD: ${{ inputs.max-budget-usd }}
         AGENT_CHECK_NAME: ${{ inputs.check-name }}
         AGENT_MENTION: ${{ inputs.mention }}
+        AGENT_TRUSTED_BOTS: ${{ inputs.trusted-bots }}
+        AGENT_MAX_BOT_ROUNDS: ${{ inputs.max-bot-rounds }}
         AGENT_WORKDIR: ${{ github.workspace }}
       run: node "${{ github.action_path }}/dist/index.js" ${{ inputs.pr-number && format('--pr {0}', inputs.pr-number) || '' }}
