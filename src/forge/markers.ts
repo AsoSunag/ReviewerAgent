@@ -12,8 +12,25 @@ export function isAgentBody(body: string | null | undefined): boolean {
   return !!body && body.includes(MARKER_PREFIX);
 }
 
-export function replyMarker(commentId: string): string {
-  return `${MARKER_PREFIX} reply-to=${commentId} -->`;
+/** `botRoundSha`: head commit of the PR when the agent answers a trusted bot (counts bot review rounds). */
+export function replyMarker(commentId: string, botRoundSha?: string): string {
+  return `${MARKER_PREFIX}${botRoundSha ? ` bot-round=${botRoundSha}` : ""} reply-to=${commentId} -->`;
+}
+
+/** Head commits on which the agent already answered trusted-bot comments, one per bot review round. */
+export function botRounds(bodies: string[]): Set<string> {
+  const shas = new Set<string>();
+  for (const body of bodies) {
+    if (!isAgentBody(body)) continue;
+    for (const m of body.matchAll(/bot-round=([0-9a-f]+)/g)) if (m[1]) shas.add(m[1]);
+  }
+  return shas;
+}
+
+export const BOT_CAP_MARKER = `${MARKER_PREFIX} bot-rounds-exhausted -->`;
+
+export function isTrustedBot(user: { login: string; type: string } | null | undefined): boolean {
+  return !!user && user.type === "Bot" && config.trustedBots.includes(user.login.toLowerCase());
 }
 
 export function ciMarker(sha: string, failedJobs: string[]): string {

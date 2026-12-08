@@ -53,6 +53,20 @@ export const config = {
   /** GitHub author_association values whose comments the agent acts on. */
   trustedAssociations: list("AGENT_TRUSTED_ASSOCIATIONS", ["OWNER", "MEMBER", "COLLABORATOR"]),
 
+  /**
+   * GitHub bot logins whose review comments the agent acts on, like a trusted reviewer's (e.g. the Claude
+   * code review). Set but empty = trust no bot. Bots can never issue apply/discard/revise commands.
+   */
+  trustedBots: (process.env.AGENT_TRUSTED_BOTS ?? "claude[bot]")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean),
+  /**
+   * Loop guard for bot reviews: each head commit on which the agent answered bot comments counts as one round.
+   * After this many rounds, new bot comments are ignored (human comments still are answered).
+   */
+  maxBotRounds: int("AGENT_MAX_BOT_ROUNDS", 3),
+
   /** Minimum GitLab access level (30 = Developer) for comments the agent acts on. */
   gitlabMinAccessLevel: int("AGENT_GITLAB_MIN_ACCESS_LEVEL", 30),
 

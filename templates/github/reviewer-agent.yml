@@ -65,4 +65,6 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }} # or ${{ steps.app-token.outputs.token }}
           mode: propose # or autofix
+          # trusted-bots: claude[bot]   # bots whose review comments the agent acts on ("" = none)
+          # max-bot-rounds: 3           # loop guard for fix → re-review cycles
           pr-number: ${{ inputs.pr_number }}

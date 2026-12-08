@@ -82,7 +82,12 @@ export function buildForgeServer(ctx: ToolContext) {
       "list_pending_comments",
       "Review comments from trusted reviewers that have not been answered yet, with file/line and the earlier messages of each thread.",
       {},
-      async () => guarded(async () => text(JSON.stringify(await forge.listPendingComments(), null, 2))),
+      async () =>
+        guarded(async () => {
+          // Only the comments this run handles (not proposal decisions, not bot comments past the round limit).
+          const pending = (await forge.listPendingComments()).filter((c) => ctx.pendingCommentIds.has(c.id));
+          return text(JSON.stringify(pending, null, 2));
+        }),
       { annotations: { readOnlyHint: true } },
     ),
 

@@ -13,7 +13,7 @@ import {
   type PullRequestInfo,
   type ReviewComment,
 } from "./types.js";
-import { isAgentBody, answeredIds, replyMarker, quote, mentionMatches, sign } from "./markers.js";
+import { isAgentBody, answeredIds, replyMarker, quote, mentionMatches, sign, isTrustedBot } from "./markers.js";
 
 interface GhUser {
   login: string;
@@ -57,6 +57,8 @@ export class GitHubForge implements Forge {
   private readonly token: string;
   private headSha?: string;
   private reviewRoot = new Map<string, number>();
+  /** Pending comment ids posted by trusted bots (their replies are marked as a bot review round). */
+  private botComments = new Set<string>();
 
   constructor(private readonly prNumber: number) {
     this.api = process.env.GITHUB_API_URL ?? "https://api.github.com";
@@ -208,12 +210,12 @@ export class GitHubForge implements Forge {
       this.paginate<GhReview>(`/repos/${this.repo}/pulls/${this.prNumber}/reviews`),
     ]);
     const answered = answeredIds([...reviewComments, ...issueComments].map((c) => c.body ?? ""));
+    // Trusted bots do not know the mention text, so it is not required from them.
     const isCandidate = (c: { user: GhUser | null; body: string | null; author_association: string }) =>
       !!c.body?.trim() &&
       !isAgentBody(c.body) &&
-      c.user?.type !== "Bot" &&
-      config.trustedAssociations.includes(c.author_association) &&
-      mentionMatches(c.body);
+      (isTrustedBot(c.user) ||
+        (c.user?.type !== "Bot" && config.trustedAssociations.includes(c.author_association) && mentionMatches(c.body)));
 
     const pending: ReviewComment[] = [];
 
@@ -234,6 +236,7 @@ export class GitHubForge implements Forge {
           id,
           kind: "inline",
           author: c.user?.login ?? "unknown",
+          fromBot: isTrustedBot(c.user),
           body: c.body,
           createdAt: c.created_at,
           url: c.html_url,
@@ -253,6 +256,7 @@ export class GitHubForge implements Forge {
         id,
         kind: "conversation",
         author: c.user?.login ?? "unknown",
+        fromBot: isTrustedBot(c.user),
         body: c.body,
         createdAt: c.created_at,
         url: c.html_url,
@@ -267,6 +271,7 @@ export class GitHubForge implements Forge {
         id,
         kind: "review",
         author: r.user?.login ?? "unknown",
+        fromBot: isTrustedBot(r.user),
         body: `[review: ${r.state}] ${r.body}`,
         createdAt: r.submitted_at,
         url: r.html_url,
@@ -274,12 +279,14 @@ export class GitHubForge implements Forge {
       });
     }
 
+    for (const c of pending) if (c.fromBot) this.botComments.add(c.id);
     return pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   async replyToComment(commentId: string, body: string): Promise<string> {
     const [kind, raw] = commentId.split(":");
-    const marked = sign(`${body}\n\n${replyMarker(commentId)}`);
+    const botRound = this.botComments.has(commentId) ? this.headSha : undefined;
+    const marked = sign(`${body}\n\n${replyMarker(commentId, botRound)}`);
     if (kind === "rc") {
       const root = this.reviewRoot.get(commentId) ?? Number(raw);
       const res = await this.post<{ html_url: string }>(
