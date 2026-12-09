@@ -4,8 +4,10 @@ name: Reviewer Agent
 on:
   pull_request:
     types: [opened, reopened, ready_for_review]
-  pull_request_review_comment:
-    types: [created]
+  # One event per review. Every inline comment, a reply in a thread included, belongs to a review
+  # whose "submitted" event fires too. So pull_request_review_comment would only add a duplicate
+  # run per comment, and the concurrency group would cancel all but the last. The agent reads every
+  # unanswered comment from the PR itself, so one run per review is enough.
   pull_request_review:
     types: [submitted]
   issue_comment:

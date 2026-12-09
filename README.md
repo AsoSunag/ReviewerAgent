@@ -184,6 +184,11 @@ Every agent commit carries the trailer `Reviewer-Agent: true`. After `AGENT_MAX_
 2. Copy `templates/github/reviewer-agent.yml` to `.github/workflows/` in the watched repository. Then:
    - set `workflow_run.workflows` to the names of your CI workflows;
    - add the steps that install your toolchain, so the agent can run builds and tests.
+   The template starts the agent once per review (`pull_request_review`), not once per inline comment.
+   An older copy that also lists `pull_request_review_comment` works, but it starts a duplicate run for each comment.
+   Runs shown as **cancelled** are expected: the job's concurrency group keeps one running and one waiting
+   run per PR, and GitHub cancels older waiting runs when a burst of comments arrives. The run that is left
+   reads every unanswered comment from the PR, so nothing is missed.
 3. Pushes made with `GITHUB_TOKEN` **do not trigger new workflow runs**. To have CI re-run on the
    agent's fixes, use a GitHub App token (commented-out step in the template) or a fine-grained PAT.
 
