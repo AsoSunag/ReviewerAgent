@@ -186,9 +186,13 @@ Every agent commit carries the trailer `Reviewer-Agent: true`. After `AGENT_MAX_
    - add the steps that install your toolchain, so the agent can run builds and tests.
    The template starts the agent once per review (`pull_request_review`), not once per inline comment.
    An older copy that also lists `pull_request_review_comment` works, but it starts a duplicate run for each comment.
-   Runs shown as **cancelled** are expected: the job's concurrency group keeps one running and one waiting
-   run per PR, and GitHub cancels older waiting runs when a burst of comments arrives. The run that is left
-   reads every unanswered comment from the PR, so nothing is missed.
+   It also skips a bot's review with no body: claude[bot] posts each inline comment as one, then a summary
+   comment, and that summary starts the one run for the round. If a bot you trust posts inline comments with
+   no summary, remove that condition from the job's `if` (the template explains it).
+   A run can still show as **cancelled** when several events arrive within seconds, for example a few
+   replies in a row. The job's concurrency group keeps one running and one waiting run per PR, and GitHub
+   cancels older waiting runs. The run that is left reads every unanswered comment from the PR, so nothing
+   is missed.
 3. Pushes made with `GITHUB_TOKEN` **do not trigger new workflow runs**. To have CI re-run on the
    agent's fixes, use a GitHub App token (commented-out step in the template) or a fine-grained PAT.
 

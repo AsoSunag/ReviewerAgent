@@ -34,9 +34,15 @@ jobs:
   reviewer-agent:
     # Job name must match the action's check-name input so the agent ignores its own check.
     name: reviewer-agent
+    # The third line skips a bot's review that has no body. claude[bot] (Claude Code Review) posts each
+    # inline comment as such a review, then one summary comment, which starts the single run for the
+    # round. Without it, one round starts several runs and the waiting ones get cancelled.
+    # If you trust a bot that posts inline comments with no summary comment, remove that line, or its
+    # comments are answered only on the next event (a CI run finishing, a new comment).
     if: >-
       (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request') &&
+      !(github.event_name == 'pull_request_review' && github.event.review.user.type == 'Bot' && github.event.review.body == '') &&
       github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
