@@ -79,7 +79,8 @@ jobs:
               API error handling (src/forge/github.ts vs src/forge/gitlab.ts).
             - Local mode: anything that touches the user's working copy or branches, or a
               worktree/lock cleanup that can delete the user's work (src/local/*).
-            - Workflows and action.yml: `${{ }}` expressions interpolated into `run:` scripts,
+            - Workflows and action.yml: GitHub expressions (event or input values) pasted
+              straight into `run:` scripts instead of passed through `env:`,
               permissions wider than needed, conditions that let untrusted events run with
               secrets.
 
