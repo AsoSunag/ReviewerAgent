@@ -1,0 +1,6 @@
+{
+  // Sources plus *.test.ts, compiled to dist-test/ so tests never ship in dist/.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "outDir": "dist-test" },
+  "exclude": []
+}
