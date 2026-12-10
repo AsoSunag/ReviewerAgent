@@ -1,6 +1,7 @@
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeEnv, describeAuth, type ClaudeAuth } from "./auth.js";
 import { config } from "./config.js";
+import { decideScrub, type ScrubDecision } from "./sandbox.js";
 import type { EventKind, Platform } from "./event.js";
 import { GitHubForge } from "./forge/github.js";
 import { GitLabForge } from "./forge/gitlab.js";
@@ -28,12 +29,24 @@ const SECRET_ENV = [
 ];
 
 let loggedAuth: ClaudeAuth | undefined;
+/** The sandbox probe starts bwrap: do it once per process, not on every poll in watch mode. */
+let scrubDecision: ScrubDecision | undefined;
 
 /** Environment for the Claude Code process: one Claude credential, no forge secrets. */
 function agentEnv(): Record<string, string | undefined> {
-  const { env, auth } = claudeEnv(process.env);
+  const firstCall = scrubDecision === undefined;
+  const { env, auth, scrub, credentialExposed } = claudeEnv(process.env, (e) => (scrubDecision ??= decideScrub(e)));
   if (auth !== loggedAuth) log(`Claude auth: ${describeAuth(auth)}.`);
   loggedAuth = auth;
+  if (firstCall) {
+    log(`Credential scrub for the agent's shell: ${scrub.on ? "on" : "off"} (${scrub.reason}).`);
+    if (credentialExposed) {
+      console.log(
+        "::warning::The agent's shell commands can read the Claude credential: Claude Code's sandbox cannot run here " +
+          `(${scrub.reason}). Install bubblewrap and socat, or set AGENT_SCRUB_SUBPROCESS_ENV=0 to silence this warning.`,
+      );
+    }
+  }
   for (const k of SECRET_ENV) delete env[k];
   return env;
 }

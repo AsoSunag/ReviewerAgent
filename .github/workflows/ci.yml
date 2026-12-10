@@ -21,3 +21,17 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # The action installs bubblewrap and socat so Claude Code's sandbox can keep the Claude credential out of
+  # the agent's shell. Check that the sandbox really starts on GitHub's runner, with the agent's own probe.
+  sandbox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap socat >/dev/null
+      - run: npm ci && npm run build
+      - run: node -e 'import("./dist/sandbox.js").then(({ checkLinuxSandbox }) => { const c = checkLinuxSandbox(); console.log(c); if (!c.ok) process.exit(1); })'

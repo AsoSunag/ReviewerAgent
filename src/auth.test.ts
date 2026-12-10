@@ -57,9 +57,22 @@ describe("claudeEnv", () => {
     assert.throws(() => claudeEnv({ AGENT_CLAUDE_AUTH: "oauth" }), /must be "subscription", "api-key" or "auto"/);
   });
 
-  it("always asks Claude Code to scrub credentials from subprocesses", () => {
-    assert.equal(claudeEnv({}).env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, "1");
-    assert.equal(claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key" }).env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, "1");
+  it("sets the scrub flag only when the sandbox decision is on", () => {
+    const on = claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key" }, () => ({ on: true, explicit: false, reason: "test" }));
+    assert.equal(on.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, "1");
+    assert.equal(on.credentialExposed, false);
+    // Off removes a flag inherited from the caller's environment too: otherwise it would block Bash.
+    const off = claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key", CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }, () => ({ on: false, explicit: false, reason: "test" }));
+    assert.equal(off.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, undefined);
+  });
+
+  it("flags an exposed credential only in CI, and not when turned off on purpose", () => {
+    const auto = { on: false, explicit: false, reason: "auto: socat not installed" };
+    assert.equal(claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key" }, () => auto).credentialExposed, true);
+    assert.equal(claudeEnv({ ANTHROPIC_API_KEY: "key" }, () => auto).credentialExposed, false);
+    assert.equal(claudeEnv({}, () => auto).credentialExposed, false);
+    const chosen = { on: false, explicit: true, reason: "turned off" };
+    assert.equal(claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key" }, () => chosen).credentialExposed, false);
   });
 
   it("does not modify the environment it was given", () => {

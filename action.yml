@@ -53,12 +53,31 @@ inputs:
     description: "Loop guard: bot review rounds (one per PR head commit) the agent handles per PR"
     required: false
     default: "3"
+  scrub-subprocess-env:
+    description: >
+      Keep the Claude credential out of the agent's shell commands with Claude Code's sandbox.
+      "auto" (default): on when the sandbox can start (the action installs bubblewrap and socat on Linux),
+      otherwise off with a warning. "1": always on, even if that blocks the agent's shell. "0": off.
+    required: false
+    default: auto
 runs:
   using: composite
   steps:
     - uses: actions/setup-node@v4
       with:
         node-version: 24
+    # Claude Code's subprocess sandbox, which keeps the Claude credential out of the agent's shell commands,
+    # needs these on Linux. Without them the agent falls back to an unsandboxed shell (see AGENT_SCRUB_SUBPROCESS_ENV).
+    - name: Install sandbox tools
+      if: runner.os == 'Linux' && inputs.scrub-subprocess-env != '0'
+      shell: bash
+      run: |
+        if command -v bwrap >/dev/null && command -v socat >/dev/null; then exit 0; fi
+        sudo=""; [ "$(id -u)" -ne 0 ] && sudo="sudo"
+        if command -v apt-get >/dev/null; then
+          $sudo apt-get update -qq && $sudo apt-get install -y -qq bubblewrap socat >/dev/null && exit 0
+        fi
+        echo "::warning::Could not install bubblewrap and socat; the agent's shell will run without Claude Code's sandbox."
     - name: Install reviewer agent
       shell: bash
       working-directory: ${{ github.action_path }}
@@ -76,5 +95,6 @@ runs:
         AGENT_MENTION: ${{ inputs.mention }}
         AGENT_TRUSTED_BOTS: ${{ inputs.trusted-bots }}
         AGENT_MAX_BOT_ROUNDS: ${{ inputs.max-bot-rounds }}
+        AGENT_SCRUB_SUBPROCESS_ENV: ${{ inputs.scrub-subprocess-env }}
         AGENT_WORKDIR: ${{ github.workspace }}
       run: node "${{ github.action_path }}/dist/index.js" ${{ inputs.pr-number && format('--pr {0}', inputs.pr-number) || '' }}

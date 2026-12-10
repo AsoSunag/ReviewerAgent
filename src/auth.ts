@@ -1,3 +1,5 @@
+import { decideScrub, type ScrubDecision } from "./sandbox.js";
+
 /**
  * How the agent pays for Claude. The Claude Agent SDK runs Claude Code, which accepts:
  *
@@ -34,7 +36,10 @@ const MISSING =
  * Environment for the Claude Code process, with exactly one Claude credential left in it.
  * Empty variables (unset action inputs arrive as "") are removed so they cannot shadow the other one.
  */
-export function claudeEnv(base: Env): { env: Env; auth: ClaudeAuth } {
+export function claudeEnv(
+  base: Env,
+  scrubFor: (env: Env) => ScrubDecision = (env) => decideScrub(env),
+): { env: Env; auth: ClaudeAuth; scrub: ScrubDecision; credentialExposed: boolean } {
   const env: Env = { ...base };
   for (const k of [OAUTH_TOKEN, API_KEY]) if (!env[k]?.trim()) delete env[k];
 
@@ -56,9 +61,15 @@ export function claudeEnv(base: Env): { env: Env; auth: ClaudeAuth } {
     auth = "local-login";
   }
 
-  // Keep the Claude credential out of the agent's Bash commands, hooks and MCP servers.
-  env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
-  return { env, auth };
+  // Keep the Claude credential out of the agent's Bash commands, hooks and MCP servers, where the
+  // sandbox that does it can run (see sandbox.ts).
+  const scrub = scrubFor(env);
+  if (scrub.on) env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
+  else delete env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB;
+  // Worth a warning only in CI, where the credential is a secret the PR's code must not read, and only
+  // when nobody chose this with AGENT_SCRUB_SUBPROCESS_ENV=0.
+  const credentialExposed = !scrub.on && !scrub.explicit && auth !== "local-login" && inCi(env);
+  return { env, auth, scrub, credentialExposed };
 }
 
 export function describeAuth(auth: ClaudeAuth): string {
