@@ -34,10 +34,27 @@ jobs:
   reviewer-agent:
     # Job name must match the action's check-name input so the agent ignores its own check.
     name: reviewer-agent
+    # Who can start a run. issue_comment, review and workflow_run runs get the repository's secrets and a
+    # write token, whoever wrote the comment, and the agent builds and tests the pull request's code. The agent
+    # also ignores untrusted comments itself, but only after the job has started; these lines stop it earlier.
+    # - Lines 1-2: only comments on pull requests, and only CI runs of pull requests.
+    # - Line 3: skip a bot's review with no body. claude[bot] posts each inline comment as such a review, then
+    #   one summary comment, which starts the single run for the round.
+    # - Line 4: not the agent's own pushes and comments.
+    # - Lines 5-6: only this repository's branches, not forks (the fork step below covers comments).
+    # - Last lines: only comments and reviews by the owner, members, collaborators, or the bots in
+    #   `trusted-bots` below. Keep 'claude[bot]' here in sync with that input.
     if: >-
       (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request') &&
-      github.actor != 'github-actions[bot]'
+      !(github.event_name == 'pull_request_review' && github.event.review.user.type == 'Bot' && github.event.review.body == '') &&
+      github.actor != 'github-actions[bot]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) &&
+      (github.event_name != 'issue_comment' || github.event.comment.user.login == 'claude[bot]' ||
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) &&
+      (github.event_name != 'pull_request_review' || github.event.review.user.login == 'claude[bot]' ||
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # One group per PR whatever the event, so runs queue instead of answering the same comments in
@@ -46,6 +63,19 @@ jobs:
       group: reviewer-agent-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || inputs.pr_number || github.event.workflow_run.head_branch }}
       cancel-in-progress: false
     steps:
+      # An issue_comment or review event does not say where the pull request's head lives: look it
+      # up, and stop before checkout if it is a fork.
+      - name: skip a fork's pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+        run: |
+          [ -z "$PR" ] && exit 0
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.head.repo.full_name // ""')
+          if [ "$head" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::#$PR comes from ${head:-a deleted fork}; the reviewer agent runs only on this repository's branches."
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -72,6 +102,8 @@ jobs:
           # anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }} # or ${{ steps.app-token.outputs.token }}
           mode: propose # or autofix
-          # trusted-bots: claude[bot]   # bots whose review comments the agent acts on ("" = none)
-          # max-bot-rounds: 3           # loop guard for fix → re-review cycles
+          # Bots whose review comments the agent acts on ("" = none). Keep in sync with 'claude[bot]' in the
+          # job's `if:` above: a bot listed here but not there never starts a run.
+          trusted-bots: claude[bot]
+          max-bot-rounds: 3 # loop guard for fix → re-review cycles
           pr-number: ${{ inputs.pr_number }}
