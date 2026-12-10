@@ -31,7 +31,8 @@ Reply on the PR/MR:
 | Comment | Effect |
 |---|---|
 | `/agent apply P3` | Lands P3 on the PR branch: a fast-forward, or a cherry-pick if the branch has moved since. **Handled by code with no Claude call; only trusted reviewers can approve.** |
-| `/agent discard P3 [reason]` | Deletes the proposal branch and marks the proposal as discarded. |
+| `/agent apply P1 P3 P4` | Lands several proposals, in that order. Separate ids with spaces, commas or "and" (`P1, P3 and P4`). One that fails, for example on a conflict, does not stop the others; the reply lists the result of each one. |
+| `/agent discard P3 [reason]` | Deletes the proposal branch and marks the proposal as discarded. Also takes several ids: `/agent discard P2 P5 [reason]`. |
 | `/agent revise P3 <instructions>` | The agent reworks P3 following your instructions and updates the proposal comment (new revision, new diff). |
 | Plain-words reply about P3 | Same as `revise`, or `discard` if you ask to drop it. |
 
@@ -80,8 +81,8 @@ From your clone of the project, on your feature branch:
 ```bash
 reviewer-agent open-pr [--title …] [--body …] [--base main] [--draft]   # push, open (or reuse) the PR, then watch it
 reviewer-agent watch [--pr 12]            # watch a PR that already exists (default: the current branch's)
-reviewer-agent apply P3                   # decide on a proposal from the terminal
-reviewer-agent discard P3 [reason]
+reviewer-agent apply P3 [P4 …]            # decide on one or more proposals from the terminal
+reviewer-agent discard P3 [P4 …] [reason]
 reviewer-agent revise P3 use a map instead of the switch
 reviewer-agent write P3 [--patch-only]    # put the proposal in your working copy, uncommitted
 reviewer-agent summary                    # what it fixed and why
@@ -221,6 +222,10 @@ and stops a runaway run before it uses up your limits.
    Runs shown as **cancelled** are expected: the job's concurrency group keeps one running and one waiting
    run per PR, and GitHub cancels older waiting runs when a burst of comments arrives. The run that is left
    reads every unanswered comment from the PR, so nothing is missed.
+   The group is the PR number for every event. In an older copy, `workflow_run` events used the branch
+   name instead (`github.event.workflow_run.head_branch` before `inputs.pr_number`). Then a run started
+   after CI and one started by a review ran at the same time, and **both answered the same comments**.
+   Copy the template's `concurrency.group` line to fix it.
 3. Pushes made with `GITHUB_TOKEN` **do not trigger new workflow runs**. To have CI re-run on the
    agent's fixes, use a GitHub App token (commented-out step in the template) or a fine-grained PAT.
 4. If the repository (or its organization) limits which actions may run (*Settings → Actions → General →

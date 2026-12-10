@@ -15,7 +15,7 @@ Local mode (run inside your clone; uses your gh/glab login):
   reviewer-agent open-pr [--title T] [--body B] [--base main] [--draft] [--no-watch]
         push the current branch, open (or reuse) its PR, then watch it until merged/closed
   reviewer-agent watch [--pr N]                 watch an existing PR (default: current branch's)
-  reviewer-agent apply|discard P3 [reason]      decide on a proposal from the terminal
+  reviewer-agent apply|discard P3 [P4 …] [reason]  decide on one or more proposals from the terminal
   reviewer-agent revise P3 <instructions>       send a proposal back with instructions
   reviewer-agent write P3 [--patch-only]        apply a proposal to your working copy, uncommitted
   reviewer-agent summary                        what the agent fixed on this PR, and why

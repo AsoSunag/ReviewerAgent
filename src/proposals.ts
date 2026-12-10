@@ -91,6 +91,8 @@ ${patch}
 - \`${cmd} discard ${p.id}\`: drop it
 - \`${cmd} revise ${p.id} <what to change>\`: I rework it and update this comment
 
+Apply or discard several proposals in one comment: \`${cmd} apply P1 P2 P4\`.
+
 To rework it yourself, run this from your local checkout of the ${details.prWord} branch:
 \`reviewer-agent --pr ${details.prNumber} --proposal ${p.id} --write\`
 It applies the change without committing it and saves \`${p.id}.patch\`. You can also fetch it with \`git fetch origin ${p.branch}\`.

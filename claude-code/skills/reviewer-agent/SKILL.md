@@ -39,7 +39,8 @@ this conversation:
 | User says | Run |
 |---|---|
 | apply / accept / merge P2 | `reviewer-agent apply P2` |
-| drop / discard P2 (reason) | `reviewer-agent discard P2 <reason>` |
+| apply P1, P3 and P4 | `reviewer-agent apply P1 P3 P4` (one command, applied in that order) |
+| drop / discard P2 (reason) | `reviewer-agent discard P2 <reason>` (several: `reviewer-agent discard P2 P5 <reason>`) |
 | change P2 so that … | `reviewer-agent revise P2 <their instructions>` |
 | let me rework P2 myself | `reviewer-agent write P2` (applies it to their working copy as staged changes) |
 

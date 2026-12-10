@@ -16,16 +16,21 @@ export type CommandAction = "apply" | "discard" | "revise";
 
 export interface Command {
   action: CommandAction;
-  proposalId: string;
-  /** Text after the proposal id (instructions for revise). */
+  /** One or more proposals, in the order given, without duplicates. */
+  proposalIds: string[];
+  /** Text after the proposal ids (a reason for discard, instructions for revise). */
   rest: string;
 }
 
+/** `P1`, then more ids separated by spaces, commas and/or "and": `P1 P2`, `P1, P3`, `P1, P2 and P4`. */
+const ID_LIST = String.raw`P\d+(?:(?:\s*,\s*|\s+)(?:and\s+)?P\d+)*`;
+
 export function parseCommand(body: string): Command | undefined {
   const prefix = config.commandPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const m = body.match(new RegExp(`^\\s*${prefix}\\s+(apply|discard|revise)\\s+(P\\d+)\\b([\\s\\S]*)$`, "im"));
+  const m = body.match(new RegExp(`^\\s*${prefix}\\s+(apply|discard|revise)\\s+(${ID_LIST})\\b([\\s\\S]*)$`, "im"));
   if (!m) return undefined;
-  return { action: m[1]!.toLowerCase() as CommandAction, proposalId: m[2]!.toUpperCase(), rest: m[3]!.trim() };
+  const proposalIds = [...new Set(m[2]!.match(/P\d+/gi)!.map((id) => id.toUpperCase()))];
+  return { action: m[1]!.toLowerCase() as CommandAction, proposalIds, rest: m[3]!.trim() };
 }
 
 export function findProposal(ctx: ProposalContext, id: string): Proposal {
@@ -61,6 +66,8 @@ export async function applyProposal(ctx: ProposalContext, p: Proposal, note: str
 
 /**
  * Execute `apply` and `discard` commands without involving the model: approval is a human decision.
+ * A command may name several proposals. They are handled one by one in the order given, and a proposal
+ * that fails (e.g. a conflict) does not stop the others: each is based on the PR branch, not on each other.
  * Returns the ids of the comments handled and whether anything landed on the PR branch.
  */
 export async function runCommands(
@@ -73,22 +80,30 @@ export async function runCommands(
   for (const c of comments) {
     const cmd = parseCommand(c.body);
     if (!cmd || cmd.action === "revise") continue;
-    let reply: string;
-    try {
-      const p = findProposal(ctx, cmd.proposalId);
-      if (cmd.action === "apply") {
-        const sha = await applyProposal(ctx, p, `approved by @${c.author}`);
-        applied = true;
-        reply = `Applied ${p.id} to \`${ctx.pr.sourceBranch}\` as \`${sha.slice(0, 8)}\`.`;
-      } else {
-        await discardProposal(ctx, p, `by @${c.author}${cmd.rest ? `: ${cmd.rest}` : ""}`);
-        reply = `Discarded ${p.id}.`;
+    const lines: string[] = [];
+    for (const id of cmd.proposalIds) {
+      let found = false;
+      try {
+        const p = findProposal(ctx, id);
+        found = true;
+        if (cmd.action === "apply") {
+          const sha = await applyProposal(ctx, p, `approved by @${c.author}`);
+          applied = true;
+          lines.push(`Applied ${p.id} to \`${ctx.pr.sourceBranch}\` as \`${sha.slice(0, 8)}\`.`);
+        } else {
+          await discardProposal(ctx, p, `by @${c.author}${cmd.rest ? `: ${cmd.rest}` : ""}`);
+          lines.push(`Discarded ${p.id}.`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        lines.push(
+          `Could not ${cmd.action} ${id}: ${msg}` +
+            // Only a proposal that exists and is open can be helped by a revision.
+            (cmd.action === "apply" && found ? ` Comment \`${config.commandPrefix} revise ${id} rebase onto the latest branch\` to get an updated version.` : ""),
+        );
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      reply = `Could not ${cmd.action} ${cmd.proposalId}: ${msg}` +
-        (cmd.action === "apply" ? `\nComment \`${config.commandPrefix} revise ${cmd.proposalId} rebase onto the latest branch\` to get an updated version.` : "");
     }
+    const reply = lines.length === 1 ? lines[0]! : lines.map((l) => `- ${l}`).join("\n");
     console.log(`[reviewer-agent] ${c.id}: ${reply}`);
     if (!ctx.dryRun) await ctx.forge.replyToComment(c.id, reply);
     handled.add(c.id);
