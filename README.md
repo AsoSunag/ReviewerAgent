@@ -238,6 +238,8 @@ Manual run: *Actions → Reviewer Agent → Run workflow* with a PR number.
 | `AGENT_CHECK_NAME` | `reviewer-agent` | The agent's own job name, left out of the CI status |
 | `AGENT_WORKDIR` | cwd | Checkout of the watched repository |
 | `AGENT_DRY_RUN` | `false` | Print comments and pushes instead of performing them |
+| `AGENT_GIT_NAME` | `github-actions[bot]` (GitLab: `reviewer-agent`) | Author and committer name of the agent's commits |
+| `AGENT_GIT_EMAIL` | `41898282+github-actions[bot]@users.noreply.github.com` (GitLab: `reviewer-agent@noreply.invalid`) | Their email. With a GitHub App token, use the App's bot: `<bot user id>+<slug>[bot]@users.noreply.github.com` |
 | `AGENT_SIGNATURE` | _(local: "🤖 posted by reviewer-agent")_ | Visible line added to the agent's comments |
 
 The agent loads the watched repository's `CLAUDE.md` / `.claude/settings.json` (`settingSources: ["project"]`),

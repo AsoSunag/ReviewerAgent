@@ -12,6 +12,9 @@ function list(name: string, fallback: string[]): string[] {
   return raw.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
+/** Running in GitLab CI, where a GitHub bot identity means nothing. */
+const onGitLab = process.env.GITLAB_CI === "true";
+
 export type AgentMode = "autofix" | "propose";
 
 function mode(): AgentMode {
@@ -81,8 +84,17 @@ export const config = {
   /** Visible line added to every comment the agent posts (set in local mode, where it posts as the user). */
   signature: process.env.AGENT_SIGNATURE ?? "",
 
-  gitAuthorName: process.env.AGENT_GIT_NAME ?? "reviewer-agent[bot]",
-  gitAuthorEmail: process.env.AGENT_GIT_EMAIL ?? "reviewer-agent@users.noreply.github.com",
+  /**
+   * The agent's commit identity. Never `<login>@users.noreply.github.com` for a login that is not
+   * ours: GitHub credits such a commit to whichever account owns that login. On GitHub the default is
+   * the Actions bot, which is also who pushes with GITHUB_TOKEN; with a GitHub App token, set both to
+   * the App's bot (`<slug>[bot]`, `<bot user id>+<slug>[bot]@users.noreply.github.com`). Elsewhere the
+   * address is under `.invalid`, a domain no one can own.
+   */
+  gitAuthorName: process.env.AGENT_GIT_NAME || (onGitLab ? "reviewer-agent" : "github-actions[bot]"),
+  gitAuthorEmail:
+    process.env.AGENT_GIT_EMAIL ||
+    (onGitLab ? "reviewer-agent@noreply.invalid" : "41898282+github-actions[bot]@users.noreply.github.com"),
 };
 
 /** Hidden marker put on every comment the agent posts. */
