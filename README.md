@@ -222,6 +222,10 @@ and stops a runaway run before it uses up your limits.
    Runs shown as **cancelled** are expected: the job's concurrency group keeps one running and one waiting
    run per PR, and GitHub cancels older waiting runs when a burst of comments arrives. The run that is left
    reads every unanswered comment from the PR, so nothing is missed.
+   The group is the PR number for every event. In an older copy, `workflow_run` events used the branch
+   name instead (`github.event.workflow_run.head_branch` before `inputs.pr_number`). Then a run started
+   after CI and one started by a review ran at the same time, and **both answered the same comments**.
+   Copy the template's `concurrency.group` line to fix it.
 3. Pushes made with `GITHUB_TOKEN` **do not trigger new workflow runs**. To have CI re-run on the
    agent's fixes, use a GitHub App token (commented-out step in the template) or a fine-grained PAT.
 4. If the repository (or its organization) limits which actions may run (*Settings → Actions → General →

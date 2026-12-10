@@ -40,8 +40,10 @@ jobs:
       github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # One group per PR whatever the event, so runs queue instead of answering the same comments in
+    # parallel. A workflow_run event has no pull_request or issue: take the PR number from the run.
     concurrency:
-      group: reviewer-agent-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_branch || inputs.pr_number }}
+      group: reviewer-agent-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || inputs.pr_number || github.event.workflow_run.head_branch }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
