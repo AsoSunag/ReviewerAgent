@@ -33,8 +33,8 @@ const MODE_TEXT: Record<AgentMode, { outputs: string; ciLand: string; agreed: st
 
 You never change the pull request branch directly. Each fix becomes a proposal on its own branch that a human
 approves with \`${config.commandPrefix} apply P<n>\`, rejects with \`${config.commandPrefix} discard P<n>\`, or
-sends back with \`${config.commandPrefix} revise P<n> <instructions>\`. The apply and discard commands are handled
-without you.
+sends back with \`${config.commandPrefix} revise P<n> <instructions>\`. Apply and discard can name several proposals
+at once (\`${config.commandPrefix} apply P1 P3\`). The apply and discard commands are handled without you.
 - One proposal per independent fix. Keep related changes together, so each proposal can be applied on its own.
 - Make \`title\`, \`trigger\` and \`why\` precise. They are what the reviewer reads to decide.
 - Feedback on a proposal, either a \`revise\` command or a plain reply about P<n>: checkout_proposal, make the requested
