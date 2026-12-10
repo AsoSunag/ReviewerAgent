@@ -4,7 +4,8 @@
 #     - remote: https://raw.githubusercontent.com/AsoSunag/ReviewerAgent/main/templates/gitlab/reviewer-agent.gitlab-ci.yml
 #
 # Required CI/CD variables (masked):
-#   ANTHROPIC_API_KEY
+#   CLAUDE_CODE_OAUTH_TOKEN   Claude Pro/Max subscription token from `claude setup-token`
+#     or ANTHROPIC_API_KEY    API key, billed per token (the subscription token wins if both are set)
 #   AGENT_GITLAB_TOKEN   project access token, role Developer+, scopes: api, write_repository
 #
 # Comment-triggered runs come from the webhook relay (src/relay/gitlab-relay.ts) which starts a

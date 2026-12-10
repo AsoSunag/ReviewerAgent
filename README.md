@@ -69,7 +69,7 @@ stays on your machine, watching that PR until it is merged or closed.
 ```bash
 git clone https://github.com/AsoSunag/ReviewerAgent && cd ReviewerAgent
 npm ci && npm run build && npm link          # puts `reviewer-agent` on your PATH
-export ANTHROPIC_API_KEY=…                    # used by the Claude Agent SDK
+claude           # then /login with your Claude subscription (or export ANTHROPIC_API_KEY=…)
 gh auth login    # GitHub, or: glab auth login (GitLab)
 ```
 
@@ -130,7 +130,7 @@ it declined and why, and open items such as flaky or infrastructure failures.
 **From a terminal:** read-only. Nothing is checked out or posted.
 
 ```bash
-GITHUB_REPOSITORY=AsoSunag/some-repo GITHUB_TOKEN=… ANTHROPIC_API_KEY=… \
+GITHUB_REPOSITORY=AsoSunag/some-repo GITHUB_TOKEN=… \
   node dist/index.js --platform github --pr 123 --summary
 # GitLab: GITLAB_PROJECT_ID=group/project GITLAB_API_URL=https://gitlab.com/api/v4 GITLAB_TOKEN=… … --platform gitlab --pr 45 --summary
 ```
@@ -186,9 +186,33 @@ comments from people are still answered.
 - The system prompt forbids making CI pass by weakening it (skipping tests, disabling lint rules, editing CI config).
 - Limits per run: `maxTurns` and `maxBudgetUsd`.
 
+## Claude credentials
+
+The agent can run on your **Claude Pro/Max subscription** or on an **API key**, in CI and locally.
+
+| | Subscription | API key |
+|---|---|---|
+| Get it | `claude setup-token` (in a terminal where Claude Code is installed; prints a token valid for one year) | [Claude Console](https://console.anthropic.com) → API keys |
+| Secret / variable | `CLAUDE_CODE_OAUTH_TOKEN` | `ANTHROPIC_API_KEY` |
+| GitHub Action input | `claude-code-oauth-token` | `anthropic-api-key` |
+| Billing | Counts against your subscription's usage limits | Per token |
+
+If both are set, the subscription token is used. Set `AGENT_CLAUDE_AUTH=api-key` to force the key instead.
+Locally you need neither: the agent uses whatever `claude` is logged in with on your machine
+(`AGENT_CLAUDE_AUTH=subscription` ignores an `ANTHROPIC_API_KEY` that happens to be in your shell).
+Each run logs which one it used (`Claude auth: …`).
+
+The token never reaches the agent's own shell commands: the Claude Code process gets
+`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, which strips Claude credentials from the commands it runs.
+
+`AGENT_MAX_BUDGET_USD` still applies on a subscription. There it is measured in API-price equivalent,
+and stops a runaway run before it uses up your limits.
+
 ## Setup: GitHub
 
-1. Add the repository secret `ANTHROPIC_API_KEY`.
+1. Add the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (subscription) or `ANTHROPIC_API_KEY`
+   (see [Claude credentials](#claude-credentials)). The template uses the subscription token; switch the
+   commented line to use an API key.
 2. Copy `templates/github/reviewer-agent.yml` to `.github/workflows/` in the watched repository. Then:
    - set `workflow_run.workflows` to the names of your CI workflows;
    - add the steps that install your toolchain, so the agent can run builds and tests.
@@ -205,7 +229,8 @@ Manual run: *Actions → Reviewer Agent → Run workflow* with a PR number.
 ## Setup: GitLab
 
 1. Create a project access token (role Developer, scopes `api` and `write_repository`). Add it as the masked
-   CI/CD variable `AGENT_GITLAB_TOKEN`, and add `ANTHROPIC_API_KEY` as well.
+   CI/CD variable `AGENT_GITLAB_TOKEN`, and add `CLAUDE_CODE_OAUTH_TOKEN` (subscription) or `ANTHROPIC_API_KEY`
+   as well.
 2. `include:` `templates/gitlab/reviewer-agent.gitlab-ci.yml` in your `.gitlab-ci.yml`, and add the toolchain
    your project needs to its `before_script`. The job runs in the `.post` stage of merge request pipelines,
    so it sees the final CI result.
@@ -225,10 +250,13 @@ Manual run: *Actions → Reviewer Agent → Run workflow* with a PR number.
 | `AGENT_MODE` | `propose` | `propose` (a human approves each fix) or `autofix` (the agent pushes) |
 | `AGENT_COMMAND_PREFIX` | `/agent` | Prefix of the `apply` / `discard` / `revise` commands |
 | `AGENT_MAX_OPEN_PROPOSALS` | `5` | Open proposals allowed per PR |
+| `CLAUDE_CODE_OAUTH_TOKEN` | _(unset)_ | Claude Pro/Max subscription token from `claude setup-token` (see [Claude credentials](#claude-credentials)) |
+| `ANTHROPIC_API_KEY` | _(unset)_ | API key, billed per token |
+| `AGENT_CLAUDE_AUTH` | `auto` | `subscription`, `api-key` or `auto` (subscription token first, then API key, then the local `claude` login) |
 | `AGENT_MODEL` | `claude-opus-5-5` | Claude model |
 | `AGENT_EFFORT` | `high` | `low`…`max` |
 | `AGENT_MAX_TURNS` | `80` | Agent turn limit per run |
-| `AGENT_MAX_BUDGET_USD` | `5` | Cost ceiling per run |
+| `AGENT_MAX_BUDGET_USD` | `5` | Cost ceiling per run (API-price equivalent when on a subscription) |
 | `AGENT_MAX_AUTOFIX_COMMITS` | `5` | Autofix loop guard: agent commits per PR before pushing is turned off |
 | `AGENT_MENTION` | _(unset)_ | Answer only comments containing this text, e.g. `@reviewer-agent` |
 | `AGENT_TRUSTED_ASSOCIATIONS` | `OWNER,MEMBER,COLLABORATOR` | GitHub authors whose comments the agent answers |
@@ -250,9 +278,13 @@ so you can describe project conventions and test commands there.
 ```bash
 npm ci && npm run build
 cd /path/to/checkout-of-watched-repo
-GITHUB_REPOSITORY=owner/repo GITHUB_TOKEN=… ANTHROPIC_API_KEY=… \
+GITHUB_REPOSITORY=owner/repo GITHUB_TOKEN=… \
   node /path/to/ReviewerAgent/dist/index.js --platform github --pr 123 --dry-run
 ```
 
 `--dry-run` prints replies, CI reports and pushes instead of performing them. It still checks out
 the PR branch and may make local commits. `--no-checkout` uses the current checkout as is.
+
+## License
+
+[MIT](LICENSE)
