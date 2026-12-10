@@ -203,8 +203,29 @@ Locally you need neither: the agent uses whatever `claude` is logged in with on 
 (`AGENT_CLAUDE_AUTH=subscription` ignores an `ANTHROPIC_API_KEY` that happens to be in your shell).
 Each run logs which one it used (`Claude auth: …`).
 
-The token never reaches the agent's own shell commands: the Claude Code process gets
-`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, which strips Claude credentials from the commands it runs.
+**Keeping the credential out of the agent's shell.** With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, Claude Code runs
+the agent's shell commands in a sandbox that cannot see the Claude credential. On Linux that sandbox needs
+**bubblewrap and socat**, and a kernel that lets bubblewrap create namespaces. Where it cannot start, Claude Code
+blocks the shell entirely, so the agent can still answer comments but cannot build, test or commit.
+`AGENT_SCRUB_SUBPROCESS_ENV` (action input `scrub-subprocess-env`) decides:
+
+| Value | Behaviour |
+|---|---|
+| `auto` (default) | **In CI: always on.** If the sandbox cannot start, the agent's shell is blocked and the run shows a warning: it fails closed and never exposes the credential. **Locally:** on if the Linux sandbox starts, otherwise off. There the credential is your own login or key on your own machine. |
+| `1` | Always on, even if that blocks the shell. |
+| `0` | Off. The agent's shell commands can read the credential. In CI this is the only way to run the shell without the sandbox. |
+
+The GitHub Action installs bubblewrap and socat on Linux runners, so the sandbox starts and the agent keeps a working
+shell (`ci.yml` checks this on `ubuntu-latest`). Each run logs the decision, e.g.
+`Credential scrub for the agent's shell: on (auto: bubblewrap and socat available)`.
+
+**GitLab and self-hosted runners.** Most Docker runners cannot create the namespaces bubblewrap needs. There the
+agent can answer comments, but its shell is blocked, so it cannot build, test or make proposals. You can either:
+- run the job where unprivileged user namespaces are allowed, and install `bubblewrap` and `socat` in the job, or
+- set `AGENT_SCRUB_SUBPROCESS_ENV=0` to accept that the agent's shell commands can read the credential. That
+  includes commands a prompt injection in a CI log or comment could talk it into.
+
+On macOS and Windows runners the scrub is on too. The agent does not check whether Claude Code's sandbox starts there.
 
 `AGENT_MAX_BUDGET_USD` still applies on a subscription. There it is measured in API-price equivalent,
 and stops a runaway run before it uses up your limits.
@@ -266,6 +287,7 @@ Manual run: *Actions → Reviewer Agent → Run workflow* with a PR number.
 | `CLAUDE_CODE_OAUTH_TOKEN` | _(unset)_ | Claude Pro/Max subscription token from `claude setup-token` (see [Claude credentials](#claude-credentials)) |
 | `ANTHROPIC_API_KEY` | _(unset)_ | API key, billed per token |
 | `AGENT_CLAUDE_AUTH` | `auto` | `subscription`, `api-key` or `auto` (subscription token first, then API key, then the local `claude` login) |
+| `AGENT_SCRUB_SUBPROCESS_ENV` | `auto` | Keep the Claude credential out of the agent's shell with Claude Code's sandbox: `auto` (fails closed in CI), `1` or `0` (see [Claude credentials](#claude-credentials)) |
 | `AGENT_MODEL` | `claude-opus-5-5` | Claude model |
 | `AGENT_EFFORT` | `high` | `low`…`max` |
 | `AGENT_MAX_TURNS` | `80` | Agent turn limit per run |
@@ -296,8 +318,8 @@ npm run typecheck # sources and tests
 
 Tests sit next to the code as `src/**/*.test.ts`. They are compiled to `dist-test/` with `tsconfig.test.json`,
 so they never end up in `dist/`. They cover the logic that decides what the agent does without a model call:
-`/agent` command parsing and execution (with a fake git and forge), the Claude credential choice, and the
-loop-guard markers. CI runs them on every PR.
+`/agent` command parsing and execution (with a fake git and forge), the Claude credential choice, the
+loop-guard markers, and the sandbox decision. CI runs them on every PR.
 
 ## Local testing
 
@@ -318,7 +340,7 @@ setup into a project that uses the agent:
 
 | Workflow | What it does |
 |---|---|
-| [`ci.yml`](.github/workflows/ci.yml) | Typecheck, unit tests (`npm test`) and build. The Reviewer Agent acts on its results. |
+| [`ci.yml`](.github/workflows/ci.yml) | Typecheck, unit tests (`npm test`) and build, plus a check that Claude Code's sandbox starts on the runner. The Reviewer Agent acts on its results. |
 | [`claude-code-review.yml`](.github/workflows/claude-code-review.yml) | Claude reviews every PR with a custom prompt. Each finding is labelled `[blocker]`, `[should-fix]` or `[nit]`. A blocker or should-fix must name the line and the input or sequence that breaks it. There are at most 5 nits, posted as inline comments plus one summary. The prompt also lists checks specific to this agent: trust boundaries, the propose gate, secrets, the tool sandbox, prompt injection, loop guards, GitHub/GitLab parity, local mode and workflow safety. Adapt that list to your project. Skips forks' PRs. Re-run it by PR number from the Actions tab. |
 | [`claude.yml`](.github/workflows/claude.yml) | `@claude` in an issue or PR comment, for the owner, members and collaborators only. |
 | [`reviewer-agent.yml`](.github/workflows/reviewer-agent.yml) | The agent itself, in `propose` mode. It answers Claude's review (`trusted-bots: claude[bot]`, at most 3 rounds) and people's comments, and fixes failing `ci`. It is the template with stricter conditions for a public repository: only this repository's branches, and only comments and reviews by the owner, members, collaborators or `claude[bot]`. It uses `AsoSunag/ReviewerAgent@main`, so a PR that breaks the agent cannot break its own reviewer. |

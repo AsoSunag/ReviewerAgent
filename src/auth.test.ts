@@ -57,9 +57,21 @@ describe("claudeEnv", () => {
     assert.throws(() => claudeEnv({ AGENT_CLAUDE_AUTH: "oauth" }), /must be "subscription", "api-key" or "auto"/);
   });
 
-  it("always asks Claude Code to scrub credentials from subprocesses", () => {
-    assert.equal(claudeEnv({}).env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, "1");
-    assert.equal(claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key" }).env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, "1");
+  it("sets the scrub flag only when the sandbox decision is on", () => {
+    const decision = (on: boolean) => () => ({ on, explicit: false, shellBlocked: false, reason: "test" });
+    const on = claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key" }, decision(true));
+    assert.equal(on.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, "1");
+    assert.equal(on.scrub.on, true);
+    // Off removes a flag inherited from the caller's environment too: otherwise it would block Bash.
+    const off = claudeEnv({ ANTHROPIC_API_KEY: "key", CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }, decision(false));
+    assert.equal(off.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, undefined);
+  });
+
+  it("by default keeps the credential away from the agent's shell in CI", () => {
+    // The real decision, with no sandbox tools on PATH: fail closed.
+    const { env, scrub } = claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key", PATH: "" });
+    assert.equal(env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, "1");
+    assert.equal(scrub.on, true);
   });
 
   it("does not modify the environment it was given", () => {
