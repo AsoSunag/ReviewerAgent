@@ -1,4 +1,5 @@
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { claudeEnv, describeAuth, type ClaudeAuth } from "./auth.js";
 import { config } from "./config.js";
 import type { EventKind, Platform } from "./event.js";
 import { GitHubForge } from "./forge/github.js";
@@ -25,6 +26,17 @@ const SECRET_ENV = [
   "GITLAB_RELAY_SECRET",
   "GITLAB_TRIGGER_TOKEN",
 ];
+
+let loggedAuth: ClaudeAuth | undefined;
+
+/** Environment for the Claude Code process: one Claude credential, no forge secrets. */
+function agentEnv(): Record<string, string | undefined> {
+  const { env, auth } = claudeEnv(process.env);
+  if (auth !== loggedAuth) log(`Claude auth: ${describeAuth(auth)}.`);
+  loggedAuth = auth;
+  for (const k of SECRET_ENV) delete env[k];
+  return env;
+}
 
 export function createForge(platform: Platform, prNumber: number): Forge {
   return platform === "github" ? new GitHubForge(prNumber) : new GitLabForge(prNumber);
@@ -152,8 +164,7 @@ export async function runOnce(o: RunOptions): Promise<RunResult> {
     state,
   });
 
-  const env: Record<string, string | undefined> = { ...process.env };
-  for (const k of SECRET_ENV) delete env[k];
+  const env = agentEnv();
 
   const prompt = buildUserPrompt({
     mode: config.mode,
@@ -247,6 +258,7 @@ ${history}
       allowedTools: [],
       // Bare names remove the tools from the model's context entirely.
       disallowedTools: ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite", "NotebookEdit"],
+      env: agentEnv(),
     },
   })) {
     if (message.type !== "result") continue;

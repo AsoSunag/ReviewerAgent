@@ -3,32 +3,34 @@ name: Claude Code Review
 on:
   pull_request:
     types: [opened, synchronize, ready_for_review, reopened]
-    # Optional: Only run on specific file changes
-    # paths:
-    #   - "src/**/*.ts"
-    #   - "src/**/*.tsx"
-    #   - "src/**/*.js"
-    #   - "src/**/*.jsx"
+  # Re-run the reviewer on any PR, open or merged, from the Actions tab.
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to review
+        required: true
 
 jobs:
   claude-review:
-    # Optional: Filter by PR author
-    # if: |
-    #   github.event.pull_request.user.login == 'external-contributor' ||
-    #   github.event.pull_request.user.login == 'new-developer' ||
-    #   github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR'
-
+    # Public repo: a fork's pull request gets no secrets, so the review would only fail.
+    # It runs on this repository's own branches, and on a manual run, which needs write access.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
       issues: read
       id-token: write
+
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          # On a manual run, review the PR's own head, not the default branch.
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/pull/{0}/head', inputs.pr_number) || '' }}
           fetch-depth: 1
 
       - name: Run Claude Code Review
@@ -36,10 +38,68 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
-          plugins: 'code-review@claude-code-plugins'
-          prompt: '/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
-          claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'
-          # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
-          # or https://code.claude.com/docs/en/cli-reference for available options
+          # The reviewer agent pushes the fixes a person approved with
+          # `/agent apply` as github-actions; review those commits too.
+          allowed_bots: github-actions
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR: ${{ env.PR_NUMBER }}
 
+            Review this PR. Read the diff with `gh pr diff ${{ env.PR_NUMBER }}` and the
+            description with `gh pr view ${{ env.PR_NUMBER }}`. Follow CLAUDE.md if present.
+            Read the surrounding code (Read, Grep, Glob), not just the diff: most real bugs
+            are in how the change interacts with code it does not touch.
+
+            General checks: bugs, edge cases, error handling, unhandled promise rejections,
+            async races, TypeScript `any`/non-null assertions hiding a real undefined,
+            performance, API design and missing tests.
+
+            Project-specific checks (ReviewerAgent is an unattended agent that runs with a
+            write token on pull requests and acts on comments, CI logs and diffs):
+            - Trust boundaries: a comment, review or CI event from someone outside
+              AGENT_TRUSTED_ASSOCIATIONS / AGENT_TRUSTED_BOTS / GitLab min access level that
+              the agent still acts on; a fork's PR that gets processed; a bot that can issue
+              `apply`, `discard` or `revise` (src/forge/*, src/commands.ts, src/run.ts).
+            - The propose gate: any path where code lands on the PR branch in propose mode
+              without a person's `/agent apply`, a model-callable tool that pushes, merges or
+              approves, or a command parsed from text the model wrote (src/tools.ts,
+              src/commands.ts, src/proposals.ts).
+            - Secrets: a forge token or Claude credential (GITHUB_TOKEN, GITLAB_TOKEN,
+              CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, …) that can reach the agent's Bash
+              environment, .git/config, a log line, a posted comment or a commit message
+              (SECRET_ENV and the query() env in src/run.ts, src/auth.ts, src/git.ts).
+            - Agent sandbox: allowedTools / disallowedTools patterns the model can sidestep
+              (another spelling of `git push`, `gh`, `curl`, a script that does the same).
+            - Prompt injection: untrusted PR text, CI logs or diffs placed in the prompt
+              where they read as instructions, or used to forge the agent's hidden markers.
+            - Loop guards and idempotency: the same CI failure or comment handled twice,
+              bot rounds or autofix commits miscounted, two concurrent runs on one PR, markers
+              that a later run fails to parse (src/forge/markers.ts).
+            - GitHub / GitLab parity: one adapter changed without the other, pagination,
+              API error handling (src/forge/github.ts vs src/forge/gitlab.ts).
+            - Local mode: anything that touches the user's working copy or branches, or a
+              worktree/lock cleanup that can delete the user's work (src/local/*).
+            - Workflows and action.yml: GitHub expressions (event or input values) pasted
+              straight into `run:` scripts instead of passed through `env:`,
+              permissions wider than needed, conditions that let untrusted events run with
+              secrets.
+
+            Rules for findings:
+            - Label each finding [blocker], [should-fix] or [nit].
+            - Every [blocker] and [should-fix] must name the exact path that breaks: the
+              file and line, plus the input, call sequence or interleaving that triggers
+              it (for example "outside contributor comments `/agent apply P1` on a PR,
+              association check runs after parseCommand -> proposal lands"). If you cannot
+              name a concrete trigger, it is at most a [nit] or a question, not a should-fix.
+            - At most 5 [nit]s. Keep the most useful ones and drop the rest.
+            - No praise, no restating what the PR does.
+
+            Output:
+            - Post each finding that points at specific lines as an inline comment with
+              mcp__github_inline_comment__create_inline_comment.
+            - Post one summary with `gh pr comment ${{ env.PR_NUMBER }} --body ...`: the
+              counts per label, a one-line list of the findings, and a "Checked" section.
+            - If you find nothing, say so and list what you checked: the files and
+              functions you read and which of the checks above applied to this diff.
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Read,Grep,Glob"

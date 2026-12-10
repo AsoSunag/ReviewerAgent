@@ -1,6 +1,7 @@
 {
   "name": "reviewer-agent",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Claude Agent SDK agent that babysits GitHub pull requests and GitLab merge requests: fixes failing CI and answers review comments.",
   "type": "module",
   "private": true,

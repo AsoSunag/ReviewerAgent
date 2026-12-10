@@ -1,9 +1,16 @@
 name: Reviewer Agent
 description: Claude Agent SDK agent that fixes failing CI and answers review comments on pull requests.
 inputs:
+  claude-code-oauth-token:
+    description: >
+      Claude Pro/Max subscription token, made with `claude setup-token`. Runs count against your
+      subscription instead of API billing. Set this or anthropic-api-key; this one wins if both are set.
+    required: false
+    default: ""
   anthropic-api-key:
-    description: Anthropic API key
-    required: true
+    description: Anthropic API key (Claude Console, billed per token). Set this or claude-code-oauth-token.
+    required: false
+    default: ""
   github-token:
     description: >
       Token used to read the PR, post comments and push fixes. Use a GitHub App or fine-grained PAT
@@ -23,7 +30,9 @@ inputs:
     required: false
     default: claude-opus-5-5
   max-budget-usd:
-    description: Hard cost ceiling per run
+    description: >
+      Hard cost ceiling per run. With a subscription token the cost is the API-price equivalent,
+      so this still stops a runaway run before it eats your usage limits.
     required: false
     default: "5"
   check-name:
@@ -57,6 +66,7 @@ runs:
     - name: Run reviewer agent
       shell: bash
       env:
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
         AGENT_GITHUB_TOKEN: ${{ inputs.github-token }}
         AGENT_MODE: ${{ inputs.mode }}
