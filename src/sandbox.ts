@@ -9,10 +9,12 @@ import { delimiter, join } from "node:path";
  * blocks Bash altogether: the agent can still read and answer, but cannot build, test or commit.
  *
  * `AGENT_SCRUB_SUBPROCESS_ENV` picks the behaviour:
- * - `auto` (default): scrub on Linux when the sandbox can actually start here, otherwise leave Bash working
- *   and warn (in CI) that its commands can see the credential.
- * - `1` / `true`: always scrub, even if that blocks Bash.
- * - `0` / `false`: never scrub.
+ * - `auto` (default): in CI, always scrub. The credential is a secret that the PR's code and anything the agent
+ *   reads (CI logs, comments) must not get at, so a sandbox that cannot start blocks the shell rather than
+ *   exposing it (fail closed). Outside CI, scrub only where the Linux sandbox starts; elsewhere the credential is
+ *   the user's own login or key on their own machine.
+ * - `1` / `true`: always scrub.
+ * - `0` / `false`: never scrub. The only way to give the agent's shell the credential in CI.
  */
 export interface SandboxCheck {
   ok: boolean;
@@ -24,8 +26,12 @@ export interface ScrubDecision {
   on: boolean;
   /** Set by AGENT_SCRUB_SUBPROCESS_ENV rather than detected. */
   explicit: boolean;
+  /** The scrub is on but the sandbox cannot start here, so Claude Code blocks the agent's shell. */
+  shellBlocked: boolean;
   reason: string;
 }
+
+export const inCi = (env: Env) => env.GITHUB_ACTIONS === "true" || env.GITLAB_CI === "true";
 
 type Env = Record<string, string | undefined>;
 
@@ -60,12 +66,26 @@ export function checkLinuxSandbox(env: Env = process.env): SandboxCheck {
   }
 }
 
-export function decideScrub(env: Env, platform: NodeJS.Platform = process.platform, check: () => SandboxCheck = () => checkLinuxSandbox(env)): ScrubDecision {
+export function decideScrub(
+  env: Env,
+  platform: NodeJS.Platform = process.platform,
+  check: () => SandboxCheck = () => checkLinuxSandbox(env),
+): ScrubDecision {
   const raw = (env.AGENT_SCRUB_SUBPROCESS_ENV ?? "auto").trim().toLowerCase() || "auto";
-  if (raw === "1" || raw === "true") return { on: true, explicit: true, reason: "forced by AGENT_SCRUB_SUBPROCESS_ENV" };
-  if (raw === "0" || raw === "false") return { on: false, explicit: true, reason: "turned off by AGENT_SCRUB_SUBPROCESS_ENV" };
+  const explicit = { explicit: true, shellBlocked: false };
+  if (raw === "1" || raw === "true") return { on: true, ...explicit, reason: "forced by AGENT_SCRUB_SUBPROCESS_ENV" };
+  if (raw === "0" || raw === "false") return { on: false, ...explicit, reason: "turned off by AGENT_SCRUB_SUBPROCESS_ENV" };
   if (raw !== "auto") throw new Error(`AGENT_SCRUB_SUBPROCESS_ENV must be "auto", "1" or "0", got "${raw}"`);
-  if (platform !== "linux") return { on: false, explicit: false, reason: "auto: only used on Linux" };
+
+  const ci = inCi(env);
+  if (platform !== "linux") {
+    return ci
+      ? { on: true, explicit: false, shellBlocked: false, reason: `auto: kept on in CI (the sandbox is not checked on ${platform})` }
+      : { on: false, explicit: false, shellBlocked: false, reason: "auto: outside CI, only used on Linux" };
+  }
   const c = check();
-  return { on: c.ok, explicit: false, reason: `auto: ${c.reason}` };
+  if (c.ok) return { on: true, explicit: false, shellBlocked: false, reason: `auto: ${c.reason}` };
+  return ci
+    ? { on: true, explicit: false, shellBlocked: true, reason: `auto: ${c.reason}; kept on in CI, so the agent's shell is blocked` }
+    : { on: false, explicit: false, shellBlocked: false, reason: `auto: ${c.reason}` };
 }

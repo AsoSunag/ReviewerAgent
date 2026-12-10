@@ -58,21 +58,20 @@ describe("claudeEnv", () => {
   });
 
   it("sets the scrub flag only when the sandbox decision is on", () => {
-    const on = claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key" }, () => ({ on: true, explicit: false, reason: "test" }));
+    const decision = (on: boolean) => () => ({ on, explicit: false, shellBlocked: false, reason: "test" });
+    const on = claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key" }, decision(true));
     assert.equal(on.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, "1");
-    assert.equal(on.credentialExposed, false);
+    assert.equal(on.scrub.on, true);
     // Off removes a flag inherited from the caller's environment too: otherwise it would block Bash.
-    const off = claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key", CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }, () => ({ on: false, explicit: false, reason: "test" }));
+    const off = claudeEnv({ ANTHROPIC_API_KEY: "key", CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }, decision(false));
     assert.equal(off.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, undefined);
   });
 
-  it("flags an exposed credential only in CI, and not when turned off on purpose", () => {
-    const auto = { on: false, explicit: false, reason: "auto: socat not installed" };
-    assert.equal(claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key" }, () => auto).credentialExposed, true);
-    assert.equal(claudeEnv({ ANTHROPIC_API_KEY: "key" }, () => auto).credentialExposed, false);
-    assert.equal(claudeEnv({}, () => auto).credentialExposed, false);
-    const chosen = { on: false, explicit: true, reason: "turned off" };
-    assert.equal(claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key" }, () => chosen).credentialExposed, false);
+  it("by default keeps the credential away from the agent's shell in CI", () => {
+    // The real decision, with no sandbox tools on PATH: fail closed.
+    const { env, scrub } = claudeEnv({ ...CI, ANTHROPIC_API_KEY: "key", PATH: "" });
+    assert.equal(env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, "1");
+    assert.equal(scrub.on, true);
   });
 
   it("does not modify the environment it was given", () => {

@@ -30,6 +30,11 @@ reviewer-agent:
     AGENT_MODE: propose # or autofix
     AGENT_CHECK_NAME: reviewer-agent
     AGENT_WORKDIR: $CI_PROJECT_DIR
+    # The agent's shell runs in Claude Code's sandbox, which hides the Claude credential from it. The sandbox needs
+    # bubblewrap and socat, and user namespaces that most Docker runners do not allow. If it cannot start, the
+    # shell is blocked: the agent answers comments but cannot build, test or propose fixes. To run the shell
+    # without the sandbox, accepting that its commands can read the credential, uncomment:
+    # AGENT_SCRUB_SUBPROCESS_ENV: "0"
   before_script:
     # Install whatever the project needs so the agent can build and run tests here.
     - git clone --depth 1 https://github.com/AsoSunag/ReviewerAgent.git /opt/reviewer-agent

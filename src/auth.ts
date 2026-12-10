@@ -1,4 +1,4 @@
-import { decideScrub, type ScrubDecision } from "./sandbox.js";
+import { decideScrub, inCi, type ScrubDecision } from "./sandbox.js";
 
 /**
  * How the agent pays for Claude. The Claude Agent SDK runs Claude Code, which accepts:
@@ -17,8 +17,6 @@ type Env = Record<string, string | undefined>;
 
 const OAUTH_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
 const API_KEY = "ANTHROPIC_API_KEY";
-
-const inCi = (env: Env) => env.GITHUB_ACTIONS === "true" || env.GITLAB_CI === "true";
 
 function choice(env: Env): "subscription" | "api-key" | "auto" {
   const raw = (env.AGENT_CLAUDE_AUTH ?? "auto").trim().toLowerCase() || "auto";
@@ -39,7 +37,7 @@ const MISSING =
 export function claudeEnv(
   base: Env,
   scrubFor: (env: Env) => ScrubDecision = (env) => decideScrub(env),
-): { env: Env; auth: ClaudeAuth; scrub: ScrubDecision; credentialExposed: boolean } {
+): { env: Env; auth: ClaudeAuth; scrub: ScrubDecision } {
   const env: Env = { ...base };
   for (const k of [OAUTH_TOKEN, API_KEY]) if (!env[k]?.trim()) delete env[k];
 
@@ -66,10 +64,7 @@ export function claudeEnv(
   const scrub = scrubFor(env);
   if (scrub.on) env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
   else delete env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB;
-  // Worth a warning only in CI, where the credential is a secret the PR's code must not read, and only
-  // when nobody chose this with AGENT_SCRUB_SUBPROCESS_ENV=0.
-  const credentialExposed = !scrub.on && !scrub.explicit && auth !== "local-login" && inCi(env);
-  return { env, auth, scrub, credentialExposed };
+  return { env, auth, scrub };
 }
 
 export function describeAuth(auth: ClaudeAuth): string {

@@ -35,15 +35,16 @@ let scrubDecision: ScrubDecision | undefined;
 /** Environment for the Claude Code process: one Claude credential, no forge secrets. */
 function agentEnv(): Record<string, string | undefined> {
   const firstCall = scrubDecision === undefined;
-  const { env, auth, scrub, credentialExposed } = claudeEnv(process.env, (e) => (scrubDecision ??= decideScrub(e)));
+  const { env, auth, scrub } = claudeEnv(process.env, (e) => (scrubDecision ??= decideScrub(e)));
   if (auth !== loggedAuth) log(`Claude auth: ${describeAuth(auth)}.`);
   loggedAuth = auth;
   if (firstCall) {
     log(`Credential scrub for the agent's shell: ${scrub.on ? "on" : "off"} (${scrub.reason}).`);
-    if (credentialExposed) {
-      console.log(
-        "::warning::The agent's shell commands can read the Claude credential: Claude Code's sandbox cannot run here " +
-          `(${scrub.reason}). Install bubblewrap and socat, or set AGENT_SCRUB_SUBPROCESS_ENV=0 to silence this warning.`,
+    if (scrub.shellBlocked) {
+      warn(
+        "The agent's shell is blocked: Claude Code's sandbox cannot start here, and in CI it stays on to keep the Claude " +
+          "credential hidden. The agent can answer but not build, test or commit. Install bubblewrap and socat, or set " +
+          "AGENT_SCRUB_SUBPROCESS_ENV=0 to run the shell without the sandbox (its commands can then read the credential).",
       );
     }
   }
@@ -57,6 +58,12 @@ export function createForge(platform: Platform, prNumber: number): Forge {
 
 export function log(msg: string) {
   console.log(`[reviewer-agent] ${msg}`);
+}
+
+/** A warning: an annotation on GitHub Actions, a plain log line elsewhere (GitLab prints `::warning::` as is). */
+function warn(msg: string) {
+  if (process.env.GITHUB_ACTIONS === "true") console.log(`::warning::${msg}`);
+  else log(`Warning: ${msg}`);
 }
 
 function logMessage(m: SDKMessage) {
