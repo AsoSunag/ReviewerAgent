@@ -225,9 +225,12 @@ and stops a runaway run before it uses up your limits.
    agent's fixes, use a GitHub App token (commented-out step in the template) or a fine-grained PAT.
 4. If the repository (or its organization) limits which actions may run (*Settings → Actions → General →
    Allow specified actions*), keep **Allow actions created by GitHub** on (the action uses
-   `actions/setup-node`) and add `AsoSunag/ReviewerAgent@*` to the list. Otherwise the run ends in
-   **startup failure** with no jobs and no log. If you also run Claude's own PR review (see
-   [This repository's own setup](#this-repositorys-own-setup)), add `anthropics/claude-code-action@*` as well.
+   `actions/setup-node`) and add `AsoSunag/ReviewerAgent@*` to the list (not needed in repositories that
+   AsoSunag owns: an owner's own actions are always allowed). Otherwise the run ends in **startup failure**
+   with no jobs and no log. If you also run Claude's own PR review (see
+   [This repository's own setup](#this-repositorys-own-setup)), add `anthropics/claude-code-action@*` and
+   `oven-sh/setup-bun@*`, which that action uses internally. Without the second one, the review fails in
+   *Set up job*.
 
 Manual run: *Actions → Reviewer Agent → Run workflow* with a PR number.
 
@@ -306,7 +309,8 @@ Requirements:
 
 - The secret `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`). All three Claude workflows use it.
 - Allowed actions (*Settings → Actions → General*): actions created by GitHub, plus
-  `anthropics/claude-code-action@*` and `AsoSunag/ReviewerAgent@*`.
+  `anthropics/claude-code-action@*` and `oven-sh/setup-bun@*` (used inside claude-code-action).
+  In a repository owned by someone else, add `AsoSunag/ReviewerAgent@*` too.
 
 The flow on a PR: `ci` and the Claude review run. The agent proposes fixes for failing CI and for the
 review's findings. A maintainer lands them with `/agent apply P<n>`. These commits are pushed with
