@@ -37,12 +37,13 @@ jobs:
     # Who can start a run. issue_comment, review and workflow_run runs get the repository's secrets and a
     # write token, whoever wrote the comment, and the agent builds and tests the pull request's code. The agent
     # also ignores untrusted comments itself, but only after the job has started; these lines stop it earlier.
-    # - Lines 1-2: only comments on pull requests, and only CI runs of pull requests.
-    # - Line 3: skip a bot's review with no body. claude[bot] posts each inline comment as such a review, then
-    #   one summary comment, which starts the single run for the round.
-    # - Line 4: not the agent's own pushes and comments.
-    # - Lines 5-6: only this repository's branches, not forks (the fork step below covers comments).
-    # - Last lines: only comments and reviews by the owner, members, collaborators, or the bots in
+    # - issue.pull_request / workflow_run.event: only comments on pull requests, and only CI runs of pull requests.
+    # - review.body == '': skip a bot's review with no body. claude[bot] posts each inline comment as such a
+    #   review, then one summary comment, which starts the single run for the round.
+    # - github.actor: not the agent's own pushes and comments.
+    # - head.repo / head_repository: only this repository's branches, not forks (the fork step below covers
+    #   comments).
+    # - author_association: only comments and reviews by the owner, members, collaborators, or the bots in
     #   `trusted-bots` below. Keep 'claude[bot]' here in sync with that input.
     if: >-
       (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
