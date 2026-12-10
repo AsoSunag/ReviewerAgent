@@ -32,7 +32,7 @@ Reply on the PR/MR:
 |---|---|
 | `/agent apply P3` | Lands P3 on the PR branch: a fast-forward, or a cherry-pick if the branch has moved since. **Handled by code with no Claude call; only trusted reviewers can approve.** |
 | `/agent apply P1 P3 P4` | Lands several proposals, in that order. Separate ids with spaces, commas or "and" (`P1, P3 and P4`). One that fails, for example on a conflict, does not stop the others; the reply lists the result of each one. |
-| `/agent discard P3 [reason]` | Deletes the proposal branch and marks the proposal as discarded. Also takes several ids: `/agent discard P2 P5 [reason]`. |
+| `/agent discard P3 [reason]` | Deletes the proposal branch and marks the proposal as discarded. Also takes several ids: `/agent discard P2 P5 [reason]`. Start the reason with a word, not an id: `/agent discard P2 P3 already covers it` discards both, `/agent discard P2 because P3 covers it` only P2. |
 | `/agent revise P3 <instructions>` | The agent reworks P3 following your instructions and updates the proposal comment (new revision, new diff). |
 | Plain-words reply about P3 | Same as `revise`, or `discard` if you ask to drop it. |
 
@@ -286,6 +286,19 @@ Manual run: *Actions → Reviewer Agent → Run workflow* with a PR number.
 The agent loads the watched repository's `CLAUDE.md` / `.claude/settings.json` (`settingSources: ["project"]`),
 so you can describe project conventions and test commands there.
 
+## Development
+
+```bash
+npm ci
+npm test          # unit tests (node:test, no extra dependencies)
+npm run typecheck # sources and tests
+```
+
+Tests sit next to the code as `src/**/*.test.ts`. They are compiled to `dist-test/` with `tsconfig.test.json`,
+so they never end up in `dist/`. They cover the logic that decides what the agent does without a model call:
+`/agent` command parsing and execution (with a fake git and forge), the Claude credential choice, and the
+loop-guard markers. CI runs them on every PR.
+
 ## Local testing
 
 ```bash
@@ -305,7 +318,7 @@ setup into a project that uses the agent:
 
 | Workflow | What it does |
 |---|---|
-| [`ci.yml`](.github/workflows/ci.yml) | Typecheck and build. The Reviewer Agent acts on its results. |
+| [`ci.yml`](.github/workflows/ci.yml) | Typecheck, unit tests (`npm test`) and build. The Reviewer Agent acts on its results. |
 | [`claude-code-review.yml`](.github/workflows/claude-code-review.yml) | Claude reviews every PR with a custom prompt. Each finding is labelled `[blocker]`, `[should-fix]` or `[nit]`. A blocker or should-fix must name the line and the input or sequence that breaks it. There are at most 5 nits, posted as inline comments plus one summary. The prompt also lists checks specific to this agent: trust boundaries, the propose gate, secrets, the tool sandbox, prompt injection, loop guards, GitHub/GitLab parity, local mode and workflow safety. Adapt that list to your project. Skips forks' PRs. Re-run it by PR number from the Actions tab. |
 | [`claude.yml`](.github/workflows/claude.yml) | `@claude` in an issue or PR comment, for the owner, members and collaborators only. |
 | [`reviewer-agent.yml`](.github/workflows/reviewer-agent.yml) | The agent itself, in `propose` mode. It answers Claude's review (`trusted-bots: claude[bot]`, at most 3 rounds) and people's comments, and fixes failing `ci`. It is the template with stricter conditions for a public repository: only this repository's branches, and only comments and reviews by the owner, members, collaborators or `claude[bot]`. It uses `AsoSunag/ReviewerAgent@main`, so a PR that breaks the agent cannot break its own reviewer. |
