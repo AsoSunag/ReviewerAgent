@@ -247,9 +247,21 @@ and stops a runaway run before it uses up your limits.
    name instead (`github.event.workflow_run.head_branch` before `inputs.pr_number`). Then a run started
    after CI and one started by a review ran at the same time, and **both answered the same comments**.
    Copy the template's `concurrency.group` line to fix it.
-3. Pushes made with `GITHUB_TOKEN` **do not trigger new workflow runs**. To have CI re-run on the
+3. **Who can start the agent.** Comment, review and post-CI runs get your secrets and a write token, whoever
+   wrote the comment, and the agent then builds and tests the PR's code. The template's `if:` therefore starts the job only:
+   - for this repository's own branches, not forks (plus a first step that stops comment runs on a fork's PR);
+   - for comments and reviews by the owner, members and collaborators, or by `claude[bot]`;
+   - once per bot review round: `claude[bot]` posts each inline comment as a review with no body, and those
+     are skipped.
+
+   The agent also ignores untrusted comments in its own code, but only after the job has started. If you change
+   `trusted-bots`, change `'claude[bot]'` in the `if:` too. A bot that is missing there never starts a run.
+   An older copy of the template has none of these checks. It still works, but anyone's comment starts a run
+   with your secrets, and each inline comment from `claude[bot]` starts a run that is then cancelled. Copy the
+   template's `if:` and its first step to fix it.
+4. Pushes made with `GITHUB_TOKEN` **do not trigger new workflow runs**. To have CI re-run on the
    agent's fixes, use a GitHub App token (commented-out step in the template) or a fine-grained PAT.
-4. If the repository (or its organization) limits which actions may run (*Settings → Actions → General →
+5. If the repository (or its organization) limits which actions may run (*Settings → Actions → General →
    Allow specified actions*), keep **Allow actions created by GitHub** on (the action uses
    `actions/setup-node`) and add `AsoSunag/ReviewerAgent@*` to the list (not needed in repositories that
    AsoSunag owns: an owner's own actions are always allowed). Otherwise the run ends in **startup failure**
@@ -343,7 +355,7 @@ setup into a project that uses the agent:
 | [`ci.yml`](.github/workflows/ci.yml) | Typecheck, unit tests (`npm test`) and build, plus a check that Claude Code's sandbox starts on the runner. The Reviewer Agent acts on its results. |
 | [`claude-code-review.yml`](.github/workflows/claude-code-review.yml) | Claude reviews every PR with a custom prompt. Each finding is labelled `[blocker]`, `[should-fix]` or `[nit]`. A blocker or should-fix must name the line and the input or sequence that breaks it. There are at most 5 nits, posted as inline comments plus one summary. The prompt also lists checks specific to this agent: trust boundaries, the propose gate, secrets, the tool sandbox, prompt injection, loop guards, GitHub/GitLab parity, local mode and workflow safety. Adapt that list to your project. Skips forks' PRs. Re-run it by PR number from the Actions tab. |
 | [`claude.yml`](.github/workflows/claude.yml) | `@claude` in an issue or PR comment, for the owner, members and collaborators only. |
-| [`reviewer-agent.yml`](.github/workflows/reviewer-agent.yml) | The agent itself, in `propose` mode. It answers Claude's review (`trusted-bots: claude[bot]`, at most 3 rounds) and people's comments, and fixes failing `ci`. It is the template with stricter conditions for a public repository: only this repository's branches, and only comments and reviews by the owner, members, collaborators or `claude[bot]`. It uses `AsoSunag/ReviewerAgent@main`, so a PR that breaks the agent cannot break its own reviewer. |
+| [`reviewer-agent.yml`](.github/workflows/reviewer-agent.yml) | The agent itself, in `propose` mode. It answers Claude's review (`trusted-bots: claude[bot]`, at most 3 rounds) and people's comments, and fixes failing `ci`. It is the template (see step 3 of [Setup: GitHub](#setup-github) for who can start it) with this repository's toolchain. It uses `AsoSunag/ReviewerAgent@main`, so a PR that breaks the agent cannot break its own reviewer. |
 
 Requirements:
 
@@ -355,7 +367,7 @@ Requirements:
 The flow on a PR: `ci` and the Claude review run. The agent proposes fixes for failing CI and for the
 review's findings. A maintainer lands them with `/agent apply P<n>`. These commits are pushed with
 `GITHUB_TOKEN`, so they start no new `ci` or review run. The next push by a person does, or use a GitHub App
-token (see step 3 of [Setup: GitHub](#setup-github)).
+token (see step 4 of [Setup: GitHub](#setup-github)).
 
 ## License
 
