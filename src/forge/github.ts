@@ -13,7 +13,7 @@ import {
   type PullRequestInfo,
   type ReviewComment,
 } from "./types.js";
-import { isAgentBody, isAgentAuthor, answeredIds, replyMarker, quote, mentionMatches, sign, isTrustedBot, type AgentIdentity } from "./markers.js";
+import { isAgentBody, isAgentAuthor, answeredIds, replyMarker, quote, mentionMatches, sign, isTrustedBot, identityError, type AgentIdentity } from "./markers.js";
 
 interface GhUser {
   login: string;
@@ -187,10 +187,12 @@ export class GitHubForge implements Forge {
       } catch (err) {
         // GITHUB_TOKEN and App installation tokens answer 403 ("Resource not accessible by integration").
         if (err instanceof HttpError && (err.status === 403 || err.status === 401)) return { kind: "bot" };
-        console.log(`[reviewer-agent] Warning: could not tell which account the token posts as, so any author's markers count: ${err instanceof Error ? err.message : err}`);
-        return { kind: "unknown" };
+        throw identityError(err);
       }
-    })();
+    })().catch((err) => {
+      this.identity = undefined; // let a later call retry the lookup
+      throw err;
+    });
     return this.identity;
   }
 

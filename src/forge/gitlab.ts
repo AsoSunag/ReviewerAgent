@@ -1,6 +1,6 @@
 import { config, MARKER_PREFIX } from "../config.js";
 import { HttpError, request } from "./http.js";
-import { answeredIds, isAgentAuthor, isAgentBody, mentionMatches, replyMarker, sign, type AgentIdentity } from "./markers.js";
+import { answeredIds, isAgentAuthor, isAgentBody, mentionMatches, replyMarker, sign, identityError, type AgentIdentity } from "./markers.js";
 import {
   summarizeCi,
   tail,
@@ -161,10 +161,12 @@ export class GitLabForge implements Forge {
         const res = await request(`${this.api}/user`, { headers: this.headers() });
         return { kind: "login", logins: [((await res.json()) as { username: string }).username] };
       } catch (err) {
-        console.log(`[reviewer-agent] Warning: could not tell which account the token posts as, so any author's markers count: ${err instanceof Error ? err.message : err}`);
-        return { kind: "unknown" };
+        throw identityError(err);
       }
-    })();
+    })().catch((err) => {
+      this.identity = undefined; // let a later call retry the lookup
+      throw err;
+    });
     return this.identity;
   }
 

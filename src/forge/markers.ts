@@ -18,12 +18,12 @@ export function isAgentBody(body: string | null | undefined): boolean {
  * - login: the token's own account, or the accounts in AGENT_LOGIN.
  * - bot: a GitHub Actions or App token, which cannot look itself up. Its comments come from a bot account,
  *   so any bot counts except the reviewer bots the agent answers. People can no longer forge a marker.
- * - unknown: the lookup failed for another reason. Every author counts, as before, and a warning is logged.
+ * Any other lookup failure stops the run instead of trusting every author: a forged marker must not count
+ * just because the lookup failed. Set AGENT_LOGIN to skip the lookup.
  */
-export type AgentIdentity = { kind: "login"; logins: string[] } | { kind: "bot" } | { kind: "unknown" };
+export type AgentIdentity = { kind: "login"; logins: string[] } | { kind: "bot" };
 
 export function isAgentAuthor(identity: AgentIdentity, user: { login: string; type?: string } | null | undefined): boolean {
-  if (identity.kind === "unknown") return true;
   if (!user) return false;
   if (identity.kind === "login") return identity.logins.some((l) => l.toLowerCase() === user.login.toLowerCase());
   return user.type === "Bot" && !isTrustedBot({ login: user.login, type: user.type });
@@ -81,4 +81,12 @@ export function quote(body: string, author: string): string {
   const firstLines = body.trim().split(/\r?\n/).slice(0, 4);
   const more = body.trim().split(/\r?\n/).length > 4 ? "\n> …" : "";
   return `> **@${author}**: ` + firstLines.join("\n> ") + more;
+}
+
+/** The lookup of the token's own account failed (after request()'s retries): stop rather than trust every author. */
+export function identityError(err: unknown): Error {
+  return new Error(
+    `Could not tell which account the token posts as (${err instanceof Error ? err.message : err}). ` +
+      "Without it, anyone's pasted marker would count as the agent's. Set AGENT_LOGIN (action input agent-login) to skip the lookup.",
+  );
 }
