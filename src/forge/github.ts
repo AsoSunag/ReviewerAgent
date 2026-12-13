@@ -188,8 +188,12 @@ export class GitHubForge implements Forge {
       try {
         return { kind: "login", logins: [(await this.get<GhUser>("/user")).login] };
       } catch (err) {
-        // GITHUB_TOKEN and App installation tokens answer 403 ("Resource not accessible by integration").
-        if (err instanceof HttpError && (err.status === 403 || err.status === 401)) return { kind: "bot" };
+        // GITHUB_TOKEN and App installation tokens answer 403 "Resource not accessible by integration". Other
+        // 403s (rate limits) and 401s (bad token) must not be mistaken for one: they would drop a personal
+        // token's own comments.
+        if (err instanceof HttpError && err.status === 403 && /not accessible by integration/i.test(err.message)) {
+          return { kind: "bot" };
+        }
         this.identity = undefined;
         throw new Error(`Could not tell which account the token posts as (set AGENT_LOGIN to skip the lookup): ${err instanceof Error ? err.message : err}`);
       }
