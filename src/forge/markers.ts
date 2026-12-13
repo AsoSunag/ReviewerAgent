@@ -65,3 +65,20 @@ export function quote(body: string, author: string): string {
   const more = body.trim().split(/\r?\n/).length > 4 ? "\n> …" : "";
   return `> **@${author}**: ` + firstLines.join("\n> ") + more;
 }
+
+/**
+ * What another run of the agent has handled since this run read the pull request. Two runs can overlap
+ * (a CI-completed run in another concurrency group, local mode next to CI, a missing concurrency group),
+ * and each answers the comments it saw at its start: without this check the second one posts the same
+ * answer again, minutes later, with a new proposal for the same finding.
+ * `mine`: the comment ids this run already answered itself.
+ */
+export function handledElsewhere(
+  bodies: string[],
+  run: { commentIds: Iterable<string>; mine: Set<string>; ci?: { sha: string; failedJobIds: string[]; reported: boolean } },
+): { commentIds: Set<string>; ci: boolean } {
+  const answered = answeredIds(bodies);
+  const commentIds = new Set([...run.commentIds].filter((id) => answered.has(id) && !run.mine.has(id)));
+  const ci = !!run.ci && !run.ci.reported && ciAlreadyHandled(bodies, run.ci.sha, run.ci.failedJobIds);
+  return { commentIds, ci };
+}

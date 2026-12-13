@@ -170,7 +170,7 @@ export async function runOnce(o: RunOptions): Promise<RunResult> {
   const agentCommits = await git.agentCommitCount(pr.targetBranch).catch(() => 0);
   const autofixAllowed = agentCommits < config.maxAutofixCommits;
 
-  const state: RunState = { repliedTo: new Set(), ciReported: false, pushedShas: [] };
+  const state: RunState = { repliedTo: new Set(), answeredElsewhere: new Set(), ciReported: false, pushedShas: [] };
   const forgeServer = buildForgeServer({
     mode: config.mode,
     forge,
@@ -246,7 +246,10 @@ export async function runOnce(o: RunOptions): Promise<RunResult> {
       `The reviewer agent could not finish analysing the CI failures on \`${ci.sha.slice(0, 8)}\`. A maintainer should take a look.\n\n${ciMarker(ci.sha, failedJobIds)}`,
     );
   }
-  const unanswered = comments.filter((c) => !state.repliedTo.has(c.id));
+  if (state.answeredElsewhere.size) {
+    log(`Another run answered ${state.answeredElsewhere.size} of this run's comment(s) first: ${[...state.answeredElsewhere].join(", ")}`);
+  }
+  const unanswered = comments.filter((c) => !state.repliedTo.has(c.id) && !state.answeredElsewhere.has(c.id));
   if (unanswered.length) log(`Warning: ${unanswered.length} comment(s) left unanswered: ${unanswered.map((c) => c.id).join(", ")}`);
   if (!o.noCheckout) await git.resetTo(pr.sourceBranch).catch(() => undefined);
 
