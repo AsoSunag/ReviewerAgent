@@ -238,10 +238,11 @@ export class GitHubForge implements Forge {
       this.paginate<GhReview>(`/repos/${this.repo}/pulls/${this.prNumber}/reviews`),
     ]);
     const answered = answeredIds([...reviewComments, ...issueComments].filter(own).map((c) => c.body ?? ""));
-    // Trusted bots do not know the mention text, so it is not required from them.
+    // Trusted bots do not know the mention text, so it is not required from them. Only the agent's own comments
+    // are skipped: a marker pasted by someone else must not hide their comment.
     const isCandidate = (c: { user: GhUser | null; body: string | null; author_association: string }) =>
       !!c.body?.trim() &&
-      !isAgentBody(c.body) &&
+      !own(c) &&
       (isTrustedBot(c.user) ||
         (c.user?.type !== "Bot" && config.trustedAssociations.includes(c.author_association) && mentionMatches(c.body)));
 

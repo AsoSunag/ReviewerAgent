@@ -210,7 +210,7 @@ export class GitLabForge implements Forge {
       const notes = d.notes.filter((n) => !n.system);
       for (const [i, n] of notes.entries()) {
         const id = `note:${d.id}:${n.id}`;
-        if (!n.body?.trim() || isAgentBody(n.body) || answered.has(id)) continue;
+        if (!n.body?.trim() || own(n) || answered.has(id)) continue;
         if (n.resolvable && n.resolved) continue;
         if (!mentionMatches(n.body)) continue;
         if (notes.slice(i + 1).some(own)) continue;
