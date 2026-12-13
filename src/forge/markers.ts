@@ -18,12 +18,12 @@ export function isAgentBody(body: string | null | undefined): boolean {
  * - login: the token's own account, or the accounts in AGENT_LOGIN.
  * - bot: a GitHub Actions or App token, which cannot look itself up. Its comments come from a bot account,
  *   so any bot counts except the reviewer bots the agent answers. People can no longer forge a marker.
- * - unknown: the lookup failed for another reason. Every author counts, as before, and a warning is logged.
+ * Any other lookup failure fails the run: request() has already retried it, and trusting every author instead
+ * would let a forged marker in.
  */
-export type AgentIdentity = { kind: "login"; logins: string[] } | { kind: "bot" } | { kind: "unknown" };
+export type AgentIdentity = { kind: "login"; logins: string[] } | { kind: "bot" };
 
 export function isAgentAuthor(identity: AgentIdentity, user: { login: string; type?: string } | null | undefined): boolean {
-  if (identity.kind === "unknown") return true;
   if (!user) return false;
   if (identity.kind === "login") return identity.logins.some((l) => l.toLowerCase() === user.login.toLowerCase());
   return user.type === "Bot" && !isTrustedBot({ login: user.login, type: user.type });

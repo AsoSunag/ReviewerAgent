@@ -178,7 +178,10 @@ export class GitHubForge implements Forge {
     return tail(parts.join("\n\n") || "No output available for this check.", tailLines);
   }
 
-  /** The account this token posts as, looked up once. See AgentIdentity. */
+  /**
+   * The account this token posts as, looked up once. See AgentIdentity. Any other failure fails the call
+   * (and is retried on the next one): trusting every author's markers instead would let a forged one in.
+   */
   private whoAmI(): Promise<AgentIdentity> {
     this.identity ??= (async (): Promise<AgentIdentity> => {
       if (config.agentLogins.length) return { kind: "login", logins: config.agentLogins };
@@ -187,8 +190,8 @@ export class GitHubForge implements Forge {
       } catch (err) {
         // GITHUB_TOKEN and App installation tokens answer 403 ("Resource not accessible by integration").
         if (err instanceof HttpError && (err.status === 403 || err.status === 401)) return { kind: "bot" };
-        console.log(`[reviewer-agent] Warning: could not tell which account the token posts as, so any author's markers count: ${err instanceof Error ? err.message : err}`);
-        return { kind: "unknown" };
+        this.identity = undefined;
+        throw new Error(`Could not tell which account the token posts as (set AGENT_LOGIN to skip the lookup): ${err instanceof Error ? err.message : err}`);
       }
     })();
     return this.identity;

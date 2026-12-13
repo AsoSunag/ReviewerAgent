@@ -51,8 +51,4 @@ describe("whose comments count as the agent's", () => {
     assert.equal(isAgentAuthor(me, person), false);
     assert.equal(isAgentAuthor(me, reviewer), false);
   });
-
-  it("when the lookup failed, everyone, as before", () => {
-    assert.equal(isAgentAuthor({ kind: "unknown" }, person), true);
-  });
 });

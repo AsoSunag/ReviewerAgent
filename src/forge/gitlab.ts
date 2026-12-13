@@ -153,7 +153,10 @@ export class GitLabForge implements Forge {
     return this.paginate<GlDiscussion>(`/merge_requests/${this.mrIid}/discussions`);
   }
 
-  /** The account this token posts as, looked up once. See AgentIdentity. */
+  /**
+   * The account this token posts as, looked up once. See AgentIdentity. A failure fails the call (and is
+   * retried on the next one): trusting every author's markers instead would let a forged one in.
+   */
   private whoAmI(): Promise<AgentIdentity> {
     this.identity ??= (async (): Promise<AgentIdentity> => {
       if (config.agentLogins.length) return { kind: "login", logins: config.agentLogins };
@@ -161,8 +164,8 @@ export class GitLabForge implements Forge {
         const res = await request(`${this.api}/user`, { headers: this.headers() });
         return { kind: "login", logins: [((await res.json()) as { username: string }).username] };
       } catch (err) {
-        console.log(`[reviewer-agent] Warning: could not tell which account the token posts as, so any author's markers count: ${err instanceof Error ? err.message : err}`);
-        return { kind: "unknown" };
+        this.identity = undefined;
+        throw new Error(`Could not tell which account the token posts as (set AGENT_LOGIN to skip the lookup): ${err instanceof Error ? err.message : err}`);
       }
     })();
     return this.identity;
