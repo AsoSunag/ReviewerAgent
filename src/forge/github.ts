@@ -13,7 +13,7 @@ import {
   type PullRequestInfo,
   type ReviewComment,
 } from "./types.js";
-import { isAgentBody, answeredIds, replyMarker, quote, mentionMatches, sign, isTrustedBot } from "./markers.js";
+import { isAgentBody, isAgentAuthor, answeredIds, replyMarker, quote, mentionMatches, sign, isTrustedBot, type AgentIdentity } from "./markers.js";
 
 interface GhUser {
   login: string;
@@ -59,6 +59,7 @@ export class GitHubForge implements Forge {
   private reviewRoot = new Map<string, number>();
   /** Pending comment ids posted by trusted bots (their replies are marked as a bot review round). */
   private botComments = new Set<string>();
+  private identity?: Promise<AgentIdentity>;
 
   constructor(private readonly prNumber: number) {
     this.api = process.env.GITHUB_API_URL ?? "https://api.github.com";
@@ -177,19 +178,42 @@ export class GitHubForge implements Forge {
     return tail(parts.join("\n\n") || "No output available for this check.", tailLines);
   }
 
+  /** The account this token posts as, looked up once. See AgentIdentity. */
+  private whoAmI(): Promise<AgentIdentity> {
+    this.identity ??= (async (): Promise<AgentIdentity> => {
+      if (config.agentLogins.length) return { kind: "login", logins: config.agentLogins };
+      try {
+        return { kind: "login", logins: [(await this.get<GhUser>("/user")).login] };
+      } catch (err) {
+        // GITHUB_TOKEN and App installation tokens answer 403 ("Resource not accessible by integration").
+        if (err instanceof HttpError && (err.status === 403 || err.status === 401)) return { kind: "bot" };
+        console.log(`[reviewer-agent] Warning: could not tell which account the token posts as, so any author's markers count: ${err instanceof Error ? err.message : err}`);
+        return { kind: "unknown" };
+      }
+    })();
+    return this.identity;
+  }
+
+  /** A comment the agent posted: its marker, from its own account. */
+  private async ownComment(): Promise<(c: { user: GhUser | null; body: string | null }) => boolean> {
+    const me = await this.whoAmI();
+    return (c) => isAgentBody(c.body) && isAgentAuthor(me, c.user);
+  }
+
   async listAgentComments(): Promise<PostedComment[]> {
+    const own = await this.ownComment();
     const [rc, ic] = await Promise.all([
       this.paginate<GhReviewComment>(`/repos/${this.repo}/pulls/${this.prNumber}/comments`),
       this.paginate<GhIssueComment>(`/repos/${this.repo}/issues/${this.prNumber}/comments`),
     ]);
     return [
-      ...rc.filter((c) => isAgentBody(c.body)).map((c) => ({
+      ...rc.filter(own).map((c) => ({
         id: `rc:${c.id}`,
         body: `[inline on ${c.path}] ${c.body}`,
         createdAt: c.created_at,
         url: c.html_url,
       })),
-      ...ic.filter((c) => isAgentBody(c.body)).map((c) => ({
+      ...ic.filter(own).map((c) => ({
         id: `ic:${c.id}`,
         body: c.body,
         createdAt: c.created_at,
@@ -204,12 +228,13 @@ export class GitHubForge implements Forge {
   }
 
   async listPendingComments(): Promise<ReviewComment[]> {
+    const own = await this.ownComment();
     const [reviewComments, issueComments, reviews] = await Promise.all([
       this.paginate<GhReviewComment>(`/repos/${this.repo}/pulls/${this.prNumber}/comments`),
       this.paginate<GhIssueComment>(`/repos/${this.repo}/issues/${this.prNumber}/comments`),
       this.paginate<GhReview>(`/repos/${this.repo}/pulls/${this.prNumber}/reviews`),
     ]);
-    const answered = answeredIds([...reviewComments, ...issueComments].map((c) => c.body ?? ""));
+    const answered = answeredIds([...reviewComments, ...issueComments].filter(own).map((c) => c.body ?? ""));
     // Trusted bots do not know the mention text, so it is not required from them.
     const isCandidate = (c: { user: GhUser | null; body: string | null; author_association: string }) =>
       !!c.body?.trim() &&
@@ -230,7 +255,7 @@ export class GitHubForge implements Forge {
         const id = `rc:${c.id}`;
         if (!isCandidate(c) || answered.has(id)) return;
         // Ignore if the agent already replied later in the same thread.
-        if (thread.slice(i + 1).some((later) => isAgentBody(later.body))) return;
+        if (thread.slice(i + 1).some(own)) return;
         this.reviewRoot.set(id, root);
         pending.push({
           id,

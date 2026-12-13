@@ -1,6 +1,6 @@
 import { config, MARKER_PREFIX } from "../config.js";
 import { HttpError, request } from "./http.js";
-import { answeredIds, isAgentBody, mentionMatches, replyMarker, sign } from "./markers.js";
+import { answeredIds, isAgentAuthor, isAgentBody, mentionMatches, replyMarker, sign, type AgentIdentity } from "./markers.js";
 import {
   summarizeCi,
   tail,
@@ -38,6 +38,7 @@ export class GitLabForge implements Forge {
   private readonly token: string;
   private mr?: any;
   private accessCache = new Map<number, number>();
+  private identity?: Promise<AgentIdentity>;
 
   constructor(private readonly mrIid: number) {
     this.api = process.env.CI_API_V4_URL ?? process.env.GITLAB_API_URL ?? "https://gitlab.com/api/v4";
@@ -152,11 +153,33 @@ export class GitLabForge implements Forge {
     return this.paginate<GlDiscussion>(`/merge_requests/${this.mrIid}/discussions`);
   }
 
+  /** The account this token posts as, looked up once. See AgentIdentity. */
+  private whoAmI(): Promise<AgentIdentity> {
+    this.identity ??= (async (): Promise<AgentIdentity> => {
+      if (config.agentLogins.length) return { kind: "login", logins: config.agentLogins };
+      try {
+        const res = await request(`${this.api}/user`, { headers: this.headers() });
+        return { kind: "login", logins: [((await res.json()) as { username: string }).username] };
+      } catch (err) {
+        console.log(`[reviewer-agent] Warning: could not tell which account the token posts as, so any author's markers count: ${err instanceof Error ? err.message : err}`);
+        return { kind: "unknown" };
+      }
+    })();
+    return this.identity;
+  }
+
+  /** A note the agent posted: its marker, from its own account. */
+  private async ownNote(): Promise<(n: GlNote) => boolean> {
+    const me = await this.whoAmI();
+    return (n) => isAgentBody(n.body) && isAgentAuthor(me, { login: n.author.username });
+  }
+
   async listAgentComments(): Promise<PostedComment[]> {
     const mr = await this.loadMr();
+    const own = await this.ownNote();
     return (await this.discussions())
       .flatMap((d) => d.notes.map((n) => ({ ...n, discussionId: d.id })))
-      .filter((n) => isAgentBody(n.body))
+      .filter(own)
       .map((n) => ({
         id: `note:${n.discussionId}:${n.id}`,
         body: n.position?.new_path ? `[inline on ${n.position.new_path}] ${n.body}` : n.body,
@@ -176,7 +199,8 @@ export class GitLabForge implements Forge {
   async listPendingComments(): Promise<ReviewComment[]> {
     const mr = await this.loadMr();
     const discussions = await this.discussions();
-    const answered = answeredIds(discussions.flatMap((d) => d.notes.map((n) => n.body)));
+    const own = await this.ownNote();
+    const answered = answeredIds(discussions.flatMap((d) => d.notes.filter(own).map((n) => n.body)));
     const pending: ReviewComment[] = [];
 
     for (const d of discussions) {
@@ -186,7 +210,7 @@ export class GitLabForge implements Forge {
         if (!n.body?.trim() || isAgentBody(n.body) || answered.has(id)) continue;
         if (n.resolvable && n.resolved) continue;
         if (!mentionMatches(n.body)) continue;
-        if (notes.slice(i + 1).some((later) => isAgentBody(later.body))) continue;
+        if (notes.slice(i + 1).some(own)) continue;
         if ((await this.accessLevel(n.author.id)) < config.gitlabMinAccessLevel) continue;
         pending.push({
           id,
