@@ -284,8 +284,13 @@ Every commit must contain the trailer "Reviewer-Agent: true". Afterwards the wor
           } catch (err) {
             // The free-branch check above is check-then-push: another run can create the same branch in between.
             // The plain push refuses to overwrite it; send the model back for a fresh id instead of a rebase.
-            if (!isNew || !(await git.fetchBranch(p.branch))) throw err;
-            return fail(`Another run created ${p.branch} while this proposal was being prepared. Call propose_fix again to take the next free id.`);
+            // pushHead can also throw after its own push succeeded (the follow-up fetch): then the branch is ours.
+            const remote = isNew ? await git.fetchBranch(p.branch) : undefined;
+            if (!remote) throw err;
+            if (remote !== (await git.git("rev-parse", "HEAD"))) {
+              return fail(`Another run created ${p.branch} while this proposal was being prepared. Call propose_fix again to take the next free id.`);
+            }
+            head = remote;
           }
           const { stat, patch } = await git.diff(p.base, head);
           const next: Proposal = { ...p, title, head, rev: p.rev + 1 };
