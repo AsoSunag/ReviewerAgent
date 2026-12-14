@@ -16,6 +16,8 @@ export interface RunState {
   /** Pending comments that another run answered while this one was working. */
   answeredElsewhere: Set<string>;
   ciReported: boolean;
+  /** Another run reported this run's CI failure first. Not this run's own report: it must not open the propose_fix gate. */
+  ciReportedElsewhere: boolean;
   pushedShas: string[];
 }
 
@@ -157,8 +159,9 @@ export function buildForgeServer(ctx: ToolContext) {
         guarded(async () => {
           if (!ctx.ciTarget) return fail("There is no CI failure to report on in this run.");
           if (state.ciReported) return fail("CI result already reported in this run.");
+          if (state.ciReportedElsewhere) return fail(`The CI failure on ${ctx.ciTarget.sha.slice(0, 8)}: ${ELSEWHERE}`);
           if ((await refresh()).ci) {
-            state.ciReported = true;
+            state.ciReportedElsewhere = true;
             return fail(`The CI failure on ${ctx.ciTarget.sha.slice(0, 8)}: ${ELSEWHERE}`);
           }
           const body = `### CI analysis for \`${ctx.ciTarget.sha.slice(0, 8)}\`\n\n${summary}\n\n${ciMarker(ctx.ciTarget.sha, ctx.ciTarget.failedJobIds)}`;

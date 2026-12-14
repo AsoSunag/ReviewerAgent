@@ -170,7 +170,7 @@ export async function runOnce(o: RunOptions): Promise<RunResult> {
   const agentCommits = await git.agentCommitCount(pr.targetBranch).catch(() => 0);
   const autofixAllowed = agentCommits < config.maxAutofixCommits;
 
-  const state: RunState = { repliedTo: new Set(), answeredElsewhere: new Set(), ciReported: false, pushedShas: [] };
+  const state: RunState = { repliedTo: new Set(), answeredElsewhere: new Set(), ciReported: false, ciReportedElsewhere: false, pushedShas: [] };
   const forgeServer = buildForgeServer({
     mode: config.mode,
     forge,
@@ -241,7 +241,7 @@ export async function runOnce(o: RunOptions): Promise<RunResult> {
   }
 
   // Leave a trace so the same CI failure is not re-processed on the next trigger.
-  if (ciNeedsAction && !state.ciReported && !o.dryRun) {
+  if (ciNeedsAction && !state.ciReported && !state.ciReportedElsewhere && !o.dryRun) {
     await forge.postComment(
       `The reviewer agent could not finish analysing the CI failures on \`${ci.sha.slice(0, 8)}\`. A maintainer should take a look.\n\n${ciMarker(ci.sha, failedJobIds)}`,
     );
