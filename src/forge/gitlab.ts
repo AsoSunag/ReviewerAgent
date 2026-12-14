@@ -1,6 +1,6 @@
 import { config, MARKER_PREFIX } from "../config.js";
 import { HttpError, request } from "./http.js";
-import { answeredIds, isAgentAuthor, isAgentBody, mentionMatches, replyMarker, sign, type AgentIdentity } from "./markers.js";
+import { answeredIds, defang, isAgentAuthor, isAgentBody, mentionMatches, replyMarker, sign, type AgentIdentity } from "./markers.js";
 import {
   summarizeCi,
   tail,
@@ -235,7 +235,7 @@ export class GitLabForge implements Forge {
     const [kind, discussionId] = commentId.split(":");
     if (kind !== "note" || !discussionId) throw new Error(`Unknown comment id ${commentId}`);
     const note = await this.post<{ id: number }>(`/merge_requests/${this.mrIid}/discussions/${discussionId}/notes`, {
-      body: sign(`${body}\n\n${replyMarker(commentId)}`),
+      body: sign(`${defang(body)}\n\n${replyMarker(commentId)}`),
     });
     return `${(await this.loadMr()).web_url}#note_${note.id}`;
   }

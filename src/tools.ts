@@ -2,7 +2,7 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { config, type AgentMode } from "./config.js";
 import type { Forge, PullRequestInfo } from "./forge/types.js";
-import { ciMarker, handledElsewhere, nothingLeftForThisRun } from "./forge/markers.js";
+import { ciMarker, defang, handledElsewhere, nothingLeftForThisRun } from "./forge/markers.js";
 import type { Git } from "./git.js";
 import { buildAgentHistory } from "./history.js";
 import { discardProposal, findProposal, type ProposalContext } from "./commands.js";
@@ -84,6 +84,7 @@ export function buildForgeServer(ctx: ToolContext) {
       },
     );
     for (const id of done.commentIds) state.answeredElsewhere.add(id);
+    if (done.ci) state.ciReportedElsewhere = true;
     return done;
   }
 
@@ -164,7 +165,7 @@ export function buildForgeServer(ctx: ToolContext) {
             state.ciReportedElsewhere = true;
             return fail(`The CI failure on ${ctx.ciTarget.sha.slice(0, 8)}: ${ELSEWHERE}`);
           }
-          const body = `### CI analysis for \`${ctx.ciTarget.sha.slice(0, 8)}\`\n\n${summary}\n\n${ciMarker(ctx.ciTarget.sha, ctx.ciTarget.failedJobIds)}`;
+          const body = `### CI analysis for \`${ctx.ciTarget.sha.slice(0, 8)}\`\n\n${defang(summary)}\n\n${ciMarker(ctx.ciTarget.sha, ctx.ciTarget.failedJobIds)}`;
           const url = ctx.dryRun ? "(dry-run)" : (await forge.postComment(body)).url;
           if (ctx.dryRun) console.log(`\n--- [dry-run] CI report ---\n${body}\n`);
           state.ciReported = true;

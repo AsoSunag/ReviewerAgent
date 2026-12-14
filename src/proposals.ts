@@ -1,5 +1,6 @@
 import { config, MARKER_PREFIX } from "./config.js";
 import type { PostedComment } from "./forge/types.js";
+import { defang } from "./forge/markers.js";
 
 export type ProposalStatus = "open" | "applied" | "discarded";
 
@@ -20,7 +21,16 @@ export interface Proposal {
 
 const MARKER_RE = new RegExp(
   `${MARKER_PREFIX} proposal id=(P\\d+) branch=(\\S+) base=([0-9a-f]+) head=([0-9a-f]+) status=(open|applied|discarded) rev=(\\d+) -->`,
+  "g",
 );
+
+/**
+ * The agent's own marker is always the last one in the comment. Comments posted before text was defanged can
+ * also hold a marker copied from the patch or the reviewer's text, so earlier matches are ignored.
+ */
+function lastMarker(body: string): RegExpExecArray | undefined {
+  return [...body.matchAll(MARKER_RE)].at(-1);
+}
 const TITLE_RE = /^### Proposed fix P\d+: (.+)$/m;
 const STATUS_LINE_RE = /^\*\*Status:\*\*.*$/m;
 const MAX_PATCH_CHARS = 40_000;
@@ -32,7 +42,7 @@ export function proposalBranch(prNumber: number, id: string): string {
 export function parseProposals(comments: PostedComment[]): Proposal[] {
   const out: Proposal[] = [];
   for (const c of comments) {
-    const m = c.body.match(MARKER_RE);
+    const m = lastMarker(c.body);
     if (!m) continue;
     out.push({
       id: m[1]!,
@@ -63,20 +73,22 @@ export function renderProposal(
   p: Proposal,
   details: { trigger: string; why: string; stat: string; patch: string; prNumber: number; prWord: string },
 ): string {
-  const patch =
+  // Only the marker added below may read as one: the rest comes from the model and the diff.
+  const raw =
     details.patch.length > MAX_PATCH_CHARS
       ? `${details.patch.slice(0, MAX_PATCH_CHARS)}\n… diff truncated, fetch the branch to see all of it …`
       : details.patch;
+  const patch = defang(raw);
   const cmd = config.commandPrefix;
-  return `### Proposed fix ${p.id}: ${p.title}
+  return `### Proposed fix ${p.id}: ${defang(p.title)}
 **Status:** open, revision ${p.rev}, branch \`${p.branch}\`, based on \`${p.base.slice(0, 8)}\`
 
-**Trigger:** ${details.trigger}
+**Trigger:** ${defang(details.trigger)}
 
-**Why:** ${details.why}
+**Why:** ${defang(details.why)}
 
 \`\`\`
-${details.stat}
+${defang(details.stat)}
 \`\`\`
 
 <details><summary>Diff</summary>
@@ -102,8 +114,9 @@ ${marker(p)}`;
 
 /** Body of the proposal comment once it is closed (applied or discarded): new status, no action list. */
 export function closedBody(p: Proposal, status: "applied" | "discarded", note: string): string {
-  return p.body
-    .replace(/\*\*Your decision\.\*\*[\s\S]*?(?=<!-- reviewer-agent proposal)/, "")
-    .replace(MARKER_RE, marker({ ...p, status }))
-    .replace(STATUS_LINE_RE, `**Status:** ${status}: ${note}`);
+  const m = lastMarker(p.body);
+  const body = m ? `${p.body.slice(0, m.index)}${marker({ ...p, status })}${p.body.slice(m.index + m[0].length)}` : p.body;
+  return body
+    .replace(/\*\*Your decision\.\*\*[\s\S]*?(?=<!-- reviewer-agent proposal[^\n]*-->\s*$)/, "")
+    .replace(STATUS_LINE_RE, () => `**Status:** ${status}: ${defang(note)}`);
 }
