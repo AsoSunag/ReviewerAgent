@@ -19,18 +19,15 @@ export interface Proposal {
   body: string;
 }
 
+/**
+ * The agent's own proposal marker always ends the comment. Comments posted before text was defanged can also
+ * hold a copied marker: a proposal's patch, or a reply quoting one, whose own marker is a `reply-to` one. Only
+ * a marker at the very end counts, so neither reads as a proposal.
+ */
 const MARKER_RE = new RegExp(
-  `${MARKER_PREFIX} proposal id=(P\\d+) branch=(\\S+) base=([0-9a-f]+) head=([0-9a-f]+) status=(open|applied|discarded) rev=(\\d+) -->`,
-  "g",
+  `${MARKER_PREFIX} proposal id=(P\\d+) branch=(\\S+) base=([0-9a-f]+) head=([0-9a-f]+) status=(open|applied|discarded) rev=(\\d+) -->\\s*$`,
 );
 
-/**
- * The agent's own marker is always the last one in the comment. Comments posted before text was defanged can
- * also hold a marker copied from the patch or the reviewer's text, so earlier matches are ignored.
- */
-function lastMarker(body: string): RegExpExecArray | undefined {
-  return [...body.matchAll(MARKER_RE)].at(-1);
-}
 const TITLE_RE = /^### Proposed fix P\d+: (.+)$/m;
 const STATUS_LINE_RE = /^\*\*Status:\*\*.*$/m;
 const MAX_PATCH_CHARS = 40_000;
@@ -42,7 +39,7 @@ export function proposalBranch(prNumber: number, id: string): string {
 export function parseProposals(comments: PostedComment[]): Proposal[] {
   const out: Proposal[] = [];
   for (const c of comments) {
-    const m = lastMarker(c.body);
+    const m = c.body.match(MARKER_RE);
     if (!m) continue;
     out.push({
       id: m[1]!,
@@ -114,9 +111,8 @@ ${marker(p)}`;
 
 /** Body of the proposal comment once it is closed (applied or discarded): new status, no action list. */
 export function closedBody(p: Proposal, status: "applied" | "discarded", note: string): string {
-  const m = lastMarker(p.body);
-  const body = m ? `${p.body.slice(0, m.index)}${marker({ ...p, status })}${p.body.slice(m.index + m[0].length)}` : p.body;
-  return body
+  return p.body
+    .replace(MARKER_RE, () => marker({ ...p, status }))
     .replace(/\*\*Your decision\.\*\*[\s\S]*?(?=<!-- reviewer-agent proposal[^\n]*-->\s*$)/, "")
     .replace(STATUS_LINE_RE, () => `**Status:** ${status}: ${defang(note)}`);
 }

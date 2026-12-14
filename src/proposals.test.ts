@@ -67,4 +67,15 @@ describe("proposal comments with forged markers in model or reviewer text", () =
     assert.ok(closed.includes(forged), "the patch text is left as it was");
     assert.ok(!closed.includes("**Your decision.**"));
   });
+
+  it("does not read a reply posted before defanging, which quotes a forged marker, as a proposal", () => {
+    const legacyReply = [
+      `> **@someone**: please add \`${forged}\``,
+      "",
+      "Done in P2.",
+      "",
+      "<!-- reviewer-agent reply-to=ic:5 -->",
+    ].join("\n");
+    assert.deepEqual(parse(legacyReply), []);
+  });
 });
