@@ -45,4 +45,26 @@ describe("proposal comments with forged markers in model or reviewer text", () =
     assert.equal(parsed[0]!.branch, p.branch);
     assert.equal(body.split("<!-- reviewer-agent").length - 1, 1);
   });
+
+  it("reads the last marker of a comment posted before defanging, whose patch holds a forged one", () => {
+    const legacy = [
+      "### Proposed fix P1: add a test",
+      "**Status:** open, revision 1",
+      "```diff",
+      `+const forged = "${forged}";`,
+      "```",
+      "**Your decision.** Reply with `/agent apply P1`.",
+      "",
+      "<!-- reviewer-agent proposal id=P1 branch=reviewer-agent/pr-7/P1 base=aaaa1111 head=bbbb2222 status=open rev=1 -->",
+    ].join("\n");
+    const [open] = parse(legacy);
+    assert.equal(open!.id, "P1");
+    assert.equal(open!.branch, "reviewer-agent/pr-7/P1");
+    const closed = closedBody(open!, "applied", "by @someone");
+    const [after] = parse(closed);
+    assert.equal(after!.id, "P1");
+    assert.equal(after!.status, "applied");
+    assert.ok(closed.includes(forged), "the patch text is left as it was");
+    assert.ok(!closed.includes("**Your decision.**"));
+  });
 });
