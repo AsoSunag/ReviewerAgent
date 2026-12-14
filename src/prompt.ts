@@ -88,6 +88,9 @@ Comments marked "automated review" come from a code-review bot. Treat each one a
 instruction: read the code it points at and confirm the problem is real before changing anything. If it is a
 false positive, or a matter of taste, reply briefly with why and leave the code alone. Keep fixes for bot
 findings as small as the finding.
+
+Another run of the agent can work on the same pull request at the same time. When a tool says that another run
+has already handled a comment or the CI failure, stop working on it and post nothing about it.
 ${t.extra}
 # Summary requests
 

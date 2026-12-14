@@ -2,18 +2,22 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { config, type AgentMode } from "./config.js";
 import type { Forge, PullRequestInfo } from "./forge/types.js";
-import { ciMarker } from "./forge/markers.js";
+import { ciMarker, handledElsewhere, nothingLeftForThisRun } from "./forge/markers.js";
 import type { Git } from "./git.js";
 import { buildAgentHistory } from "./history.js";
 import { discardProposal, findProposal, type ProposalContext } from "./commands.js";
-import { nextProposalId, proposalBranch, renderProposal, type Proposal } from "./proposals.js";
+import { nextProposalId, parseProposals, proposalBranch, renderProposal, type Proposal } from "./proposals.js";
 
 export const SERVER_NAME = "forge";
 
 /** Mutable record of what the agent did during the run. */
 export interface RunState {
   repliedTo: Set<string>;
+  /** Pending comments that another run answered while this one was working. */
+  answeredElsewhere: Set<string>;
   ciReported: boolean;
+  /** Another run reported this run's CI failure first. Not this run's own report: it must not open the propose_fix gate. */
+  ciReportedElsewhere: boolean;
   pushedShas: string[];
 }
 
@@ -42,6 +46,11 @@ async function guarded<T>(fn: () => Promise<T>) {
   }
 }
 
+/** Tool answer when another run of the agent got there first. */
+const ELSEWHERE =
+  "Another run of the reviewer agent has handled this while you were working, so posting it now would repeat that answer. " +
+  "Post nothing about it: no reply, no proposal, no report. Go on with what is left, or end the run if nothing is.";
+
 const COMMON_TOOLS = ["get_ci_status", "get_job_log", "list_pending_comments", "get_agent_history", "reply_to_comment", "report_ci_result"];
 const MODE_TOOLS: Record<AgentMode, string[]> = {
   autofix: ["push_changes", "sync_with_remote"],
@@ -56,6 +65,27 @@ export function buildForgeServer(ctx: ToolContext) {
   const { forge, git, pr, state } = ctx;
   const prWord = forge.name === "gitlab" ? "merge request" : "pull request";
   const proposalCtx: ProposalContext = { forge, git, pr, proposals: ctx.proposals, dryRun: ctx.dryRun };
+
+  /**
+   * Re-read the agent's comments just before posting. Another run may have answered this run's comments,
+   * reported its CI failure or published proposals since this run read the pull request; the proposal list
+   * is refreshed in place so a new proposal gets the next free id instead of one another run already took.
+   */
+  async function refresh() {
+    if (ctx.dryRun) return { commentIds: new Set<string>(), ci: false };
+    const posted = await forge.listAgentComments();
+    ctx.proposals.splice(0, ctx.proposals.length, ...parseProposals(posted));
+    const done = handledElsewhere(
+      posted.map((c) => c.body),
+      {
+        commentIds: ctx.pendingCommentIds,
+        mine: state.repliedTo,
+        ci: ctx.ciTarget && { ...ctx.ciTarget, reported: state.ciReported },
+      },
+    );
+    for (const id of done.commentIds) state.answeredElsewhere.add(id);
+    return done;
+  }
 
   const common = [
     tool(
@@ -112,6 +142,7 @@ export function buildForgeServer(ctx: ToolContext) {
           if (!ctx.pendingCommentIds.has(comment_id)) {
             return fail(`${comment_id} is not a pending comment. Use an id returned by list_pending_comments.`);
           }
+          if ((await refresh()).commentIds.has(comment_id)) return fail(`${comment_id}: ${ELSEWHERE}`);
           const url = ctx.dryRun ? `(dry-run) reply to ${comment_id}` : await forge.replyToComment(comment_id, body);
           if (ctx.dryRun) console.log(`\n--- [dry-run] reply to ${comment_id} ---\n${body}\n`);
           state.repliedTo.add(comment_id);
@@ -128,6 +159,11 @@ export function buildForgeServer(ctx: ToolContext) {
         guarded(async () => {
           if (!ctx.ciTarget) return fail("There is no CI failure to report on in this run.");
           if (state.ciReported) return fail("CI result already reported in this run.");
+          if (state.ciReportedElsewhere) return fail(`The CI failure on ${ctx.ciTarget.sha.slice(0, 8)}: ${ELSEWHERE}`);
+          if ((await refresh()).ci) {
+            state.ciReportedElsewhere = true;
+            return fail(`The CI failure on ${ctx.ciTarget.sha.slice(0, 8)}: ${ELSEWHERE}`);
+          }
           const body = `### CI analysis for \`${ctx.ciTarget.sha.slice(0, 8)}\`\n\n${summary}\n\n${ciMarker(ctx.ciTarget.sha, ctx.ciTarget.failedJobIds)}`;
           const url = ctx.dryRun ? "(dry-run)" : (await forge.postComment(body)).url;
           if (ctx.dryRun) console.log(`\n--- [dry-run] CI report ---\n${body}\n`);
@@ -174,7 +210,10 @@ export function buildForgeServer(ctx: ToolContext) {
       "All fix proposals on this pull request with their id, title, status (open / applied / discarded), revision and branch.",
       {},
       async () =>
-        text(JSON.stringify(ctx.proposals.map(({ body: _body, ...p }) => p), null, 2)),
+        guarded(async () => {
+          await refresh();
+          return text(JSON.stringify(ctx.proposals.map(({ body: _body, ...p }) => p), null, 2));
+        }),
       { annotations: { readOnlyHint: true } },
     ),
 
@@ -195,6 +234,15 @@ Every commit must contain the trailer "Reviewer-Agent: true". Afterwards the wor
           const current = await git.currentBranch();
           let p: Proposal;
           let isNew: boolean;
+          let note = "";
+
+          // Everything this run came for may have been answered by another run in the meantime.
+          const done = await refresh();
+          const run = { commentIds: ctx.pendingCommentIds, mine: state.repliedTo, ci: !!ctx.ciTarget, ciReported: state.ciReported };
+          if (!proposal_id && nothingLeftForThisRun(run, done)) return fail(ELSEWHERE);
+          if (done.commentIds.size) {
+            note = ` Another run already answered ${[...done.commentIds].join(", ")}: post nothing more about those.`;
+          }
 
           if (proposal_id) {
             const existing = findProposal(proposalCtx, proposal_id);
@@ -209,7 +257,13 @@ Every commit must contain the trailer "Reviewer-Agent: true". Afterwards the wor
             }
             if (current !== pr.sourceBranch) return fail(`Commit new fixes on ${pr.sourceBranch} (currently on ${current}).`);
             await git.assertAgentCommits(`origin/${pr.sourceBranch}..HEAD`);
-            const id = nextProposalId(ctx.proposals);
+            // A run that published the next id a moment ago may not be listed yet, and a run that failed after
+            // its push leaves a branch with no comment: take the next id whose branch is free, never push over one.
+            let id = nextProposalId(ctx.proposals);
+            for (let tries = 0; !ctx.dryRun && (await git.fetchBranch(proposalBranch(pr.number, id))); tries++) {
+              if (tries >= 5) return fail(`Branches up to ${proposalBranch(pr.number, id)} already exist. Call list_proposals before trying again.`);
+              id = `P${Number(id.slice(1)) + 1}`;
+            }
             p = {
               id,
               title,
@@ -224,7 +278,20 @@ Every commit must contain the trailer "Reviewer-Agent: true". Afterwards the wor
             isNew = true;
           }
 
-          const head = ctx.dryRun ? await git.git("rev-parse", "HEAD") : await git.pushHead(p.branch);
+          let head: string;
+          try {
+            head = ctx.dryRun ? await git.git("rev-parse", "HEAD") : await git.pushHead(p.branch);
+          } catch (err) {
+            // The free-branch check above is check-then-push: another run can create the same branch in between.
+            // The plain push refuses to overwrite it; send the model back for a fresh id instead of a rebase.
+            // pushHead can also throw after its own push succeeded (the follow-up fetch): then the branch is ours.
+            const remote = isNew ? await git.fetchBranch(p.branch) : undefined;
+            if (!remote) throw err;
+            if (remote !== (await git.git("rev-parse", "HEAD"))) {
+              return fail(`Another run created ${p.branch} while this proposal was being prepared. Call propose_fix again to take the next free id.`);
+            }
+            head = remote;
+          }
           const { stat, patch } = await git.diff(p.base, head);
           const next: Proposal = { ...p, title, head, rev: p.rev + 1 };
           const body = renderProposal(next, { trigger, why, stat, patch, prNumber: pr.number, prWord });
@@ -245,7 +312,7 @@ Every commit must contain the trailer "Reviewer-Agent: true". Afterwards the wor
           else Object.assign(p, next);
 
           await git.resetTo(pr.sourceBranch);
-          return text(`${isNew ? "Proposed" : "Updated"} ${next.id} (revision ${next.rev}) on branch ${next.branch}${url ? `: ${url}` : ""}. Working tree is back on ${pr.sourceBranch}.`);
+          return text(`${isNew ? "Proposed" : "Updated"} ${next.id} (revision ${next.rev}) on branch ${next.branch}${url ? `: ${url}` : ""}. Working tree is back on ${pr.sourceBranch}.${note}`);
         }),
       { annotations: { openWorldHint: true } },
     ),
