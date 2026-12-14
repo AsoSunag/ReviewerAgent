@@ -2,7 +2,7 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { config, type AgentMode } from "./config.js";
 import type { Forge, PullRequestInfo } from "./forge/types.js";
-import { ciMarker, handledElsewhere } from "./forge/markers.js";
+import { ciMarker, handledElsewhere, nothingLeftForThisRun } from "./forge/markers.js";
 import type { Git } from "./git.js";
 import { buildAgentHistory } from "./history.js";
 import { discardProposal, findProposal, type ProposalContext } from "./commands.js";
@@ -235,11 +235,8 @@ Every commit must contain the trailer "Reviewer-Agent: true". Afterwards the wor
 
           // Everything this run came for may have been answered by another run in the meantime.
           const done = await refresh();
-          const left = [...ctx.pendingCommentIds].filter((id) => !state.repliedTo.has(id));
-          const ciLeft = !!ctx.ciTarget && !state.ciReported && !done.ci;
-          if (!proposal_id && (done.commentIds.size || done.ci) && !ciLeft && left.every((id) => done.commentIds.has(id))) {
-            return fail(ELSEWHERE);
-          }
+          const run = { commentIds: ctx.pendingCommentIds, mine: state.repliedTo, ci: !!ctx.ciTarget, ciReported: state.ciReported };
+          if (!proposal_id && nothingLeftForThisRun(run, done)) return fail(ELSEWHERE);
           if (done.commentIds.size) {
             note = ` Another run already answered ${[...done.commentIds].join(", ")}: post nothing more about those.`;
           }

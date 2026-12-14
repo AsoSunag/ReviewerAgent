@@ -82,3 +82,17 @@ export function handledElsewhere(
   const ci = !!run.ci && !run.ci.reported && ciAlreadyHandled(bodies, run.ci.sha, run.ci.failedJobIds);
   return { commentIds, ci };
 }
+
+/**
+ * Whether a new proposal would only repeat another run's work: another run handled something this run came
+ * for, and nothing is left that is this run's own. A comment or CI failure this run answered itself is its
+ * own (its fix may still be on the way), and so is one nobody has answered yet.
+ */
+export function nothingLeftForThisRun(
+  run: { commentIds: Iterable<string>; mine: Set<string>; ci: boolean; ciReported: boolean },
+  done: { commentIds: Set<string>; ci: boolean },
+): boolean {
+  if (!done.commentIds.size && !done.ci) return false;
+  if (run.mine.size || run.ciReported || (run.ci && !done.ci)) return false;
+  return [...run.commentIds].every((id) => done.commentIds.has(id));
+}
