@@ -81,6 +81,17 @@ export const config = {
    * the PR branch while the user has that same branch checked out in their own working copy.
    */
   localBranchPrefix: "",
+  /**
+   * The accounts the agent posts as (comma-separated). Only comments by these accounts count as the agent's
+   * own: its replies, proposals and loop-guard markers. Empty = ask the forge whose token it is (`GET /user`).
+   * A GitHub Actions or App token cannot answer that, and then any bot other than a trusted reviewer bot
+   * counts. Set it to narrow that down (`<slug>[bot]` for an App), or to list both accounts when local mode
+   * (which posts as you) and CI work on the same pull request.
+   */
+  agentLogins: (process.env.AGENT_LOGIN ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
   /** Visible line added to every comment the agent posts (set in local mode, where it posts as the user). */
   signature: process.env.AGENT_SIGNATURE ?? "",
 

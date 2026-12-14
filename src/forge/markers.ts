@@ -12,6 +12,23 @@ export function isAgentBody(body: string | null | undefined): boolean {
   return !!body && body.includes(MARKER_PREFIX);
 }
 
+/**
+ * Who the agent posts as. The marker alone proves nothing: anyone who can comment can paste it, and a forged
+ * reply marker would hide a real comment from the agent, a forged proposal marker would change its proposals.
+ * - login: the token's own account, or the accounts in AGENT_LOGIN.
+ * - bot: a GitHub Actions or App token, which cannot look itself up. Its comments come from a bot account,
+ *   so any bot counts except the reviewer bots the agent answers. People can no longer forge a marker.
+ * Any other lookup failure fails the run: request() has already retried it, and trusting every author instead
+ * would let a forged marker in.
+ */
+export type AgentIdentity = { kind: "login"; logins: string[] } | { kind: "bot" };
+
+export function isAgentAuthor(identity: AgentIdentity, user: { login: string; type?: string } | null | undefined): boolean {
+  if (!user) return false;
+  if (identity.kind === "login") return identity.logins.some((l) => l.toLowerCase() === user.login.toLowerCase());
+  return user.type === "Bot" && !isTrustedBot({ login: user.login, type: user.type });
+}
+
 /** `botRoundSha`: head commit of the PR when the agent answers a trusted bot (counts bot review rounds). */
 export function replyMarker(commentId: string, botRoundSha?: string): string {
   return `${MARKER_PREFIX}${botRoundSha ? ` bot-round=${botRoundSha}` : ""} reply-to=${commentId} -->`;

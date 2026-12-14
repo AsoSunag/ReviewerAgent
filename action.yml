@@ -49,6 +49,14 @@ inputs:
       Empty = trust no bot. Bots can never apply or discard proposals.
     required: false
     default: claude[bot]
+  agent-login:
+    description: >
+      Comma-separated accounts the agent posts as. Only their comments count as the agent's own replies,
+      proposals and markers, so nobody else can forge them. Empty = GITHUB_TOKEN and App tokens: any bot except
+      trusted-bots, including other apps that comment (Dependabot, Codecov...); a personal token: its own account.
+      Recommended when other apps are installed: github-actions[bot] for GITHUB_TOKEN, <slug>[bot] for an App token.
+    required: false
+    default: ""
   max-bot-rounds:
     description: "Loop guard: bot review rounds (one per PR head commit) the agent handles per PR"
     required: false
@@ -100,6 +108,7 @@ runs:
         AGENT_MENTION: ${{ inputs.mention }}
         AGENT_TRUSTED_BOTS: ${{ inputs.trusted-bots }}
         AGENT_MAX_BOT_ROUNDS: ${{ inputs.max-bot-rounds }}
+        AGENT_LOGIN: ${{ inputs.agent-login }}
         AGENT_SCRUB_SUBPROCESS_ENV: ${{ inputs.scrub-subprocess-env }}
         AGENT_WORKDIR: ${{ github.workspace }}
       run: node "${{ github.action_path }}/dist/index.js" ${{ inputs.pr-number && format('--pr {0}', inputs.pr-number) || '' }}

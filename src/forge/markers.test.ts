@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { answeredIds, botRounds, ciAlreadyHandled, ciMarker, handledElsewhere, nothingLeftForThisRun, replyMarker } from "./markers.js";
+import {
+  answeredIds,
+  botRounds,
+  ciAlreadyHandled,
+  ciMarker,
+  handledElsewhere,
+  isAgentAuthor,
+  nothingLeftForThisRun,
+  replyMarker,
+} from "./markers.js";
 
 describe("loop-guard markers", () => {
   it("reads back the comment ids the agent replied to", () => {
@@ -27,6 +36,29 @@ describe("loop-guard markers", () => {
     const bodies = [ciMarker("sha1", ["test"])];
     assert.equal(ciAlreadyHandled(bodies, "sha2", ["test"]), false);
     assert.equal(ciAlreadyHandled(bodies, "sha1", ["test", "lint"]), false);
+  });
+});
+
+describe("whose comments count as the agent's", () => {
+  const person = { login: "mallory", type: "User" };
+  const actions = { login: "github-actions[bot]", type: "Bot" };
+  const reviewer = { login: "claude[bot]", type: "Bot" };
+
+  it("with known logins, only those accounts, whatever the case", () => {
+    const me = { kind: "login" as const, logins: ["GitHub-Actions[bot]", "gautier"] };
+    assert.equal(isAgentAuthor(me, { login: "Gautier", type: "User" }), true);
+    assert.equal(isAgentAuthor(me, actions), true);
+    assert.equal(isAgentAuthor(me, person), false);
+    assert.equal(isAgentAuthor(me, { login: "other[bot]", type: "Bot" }), false);
+    assert.equal(isAgentAuthor(me, null), false);
+  });
+
+  it("with an Actions or App token, any bot except the reviewer bots it answers", () => {
+    const me = { kind: "bot" as const };
+    assert.equal(isAgentAuthor(me, actions), true);
+    assert.equal(isAgentAuthor(me, { login: "my-app[bot]", type: "Bot" }), true);
+    assert.equal(isAgentAuthor(me, person), false);
+    assert.equal(isAgentAuthor(me, reviewer), false);
   });
 });
 

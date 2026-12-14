@@ -102,6 +102,8 @@ jobs:
           # Or pay per token with an API key instead:
           # anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }} # or ${{ steps.app-token.outputs.token }}
+          # With the App token: the App's bot, so only its comments count as the agent's own.
+          # agent-login: my-app[bot]
           mode: propose # or autofix
           # Bots whose review comments the agent acts on ("" = none). Keep in sync with 'claude[bot]' in the
           # job's `if:` above: a bot listed here but not there never starts a run.
