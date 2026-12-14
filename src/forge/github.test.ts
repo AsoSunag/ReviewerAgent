@@ -60,8 +60,9 @@ describe("GitHubForge: only the agent's own account's markers count", () => {
       issueComment(10, human, "Please fix this.", "2026-01-01T00:00:00Z"),
       issueComment(11, human, `lol\n\n${replyMarker("ic:10")}`, "2026-01-01T00:01:00Z"),
     ];
+    // The forger's own comment is answered too: only the agent's own marked comments are skipped.
     const pending = await new GitHubForge(1).listPendingComments();
-    assert.deepEqual(pending.map((c) => c.id), ["ic:10"]);
+    assert.deepEqual(pending.map((c) => c.id), ["ic:10", "ic:11"]);
   });
 
   it("still honours the agent's own reply marker", async () => {
@@ -77,7 +78,7 @@ describe("GitHubForge: only the agent's own account's markers count", () => {
       reviewComment(20, human, "Rename this.", "2026-01-01T00:00:00Z"),
       reviewComment(21, human, `forged\n\n${replyMarker("rc:99")}`, "2026-01-01T00:01:00Z", 20),
     ];
-    assert.deepEqual((await new GitHubForge(1).listPendingComments()).map((c) => c.id), ["rc:20"]);
+    assert.deepEqual((await new GitHubForge(1).listPendingComments()).map((c) => c.id), ["rc:20", "rc:21"]);
 
     routes["/repos/o/r/pulls/1/comments"] = [
       reviewComment(20, human, "Rename this.", "2026-01-01T00:00:00Z"),
