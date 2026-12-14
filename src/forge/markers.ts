@@ -8,6 +8,15 @@ export function sign(body: string): string {
   return at === -1 ? `${body}\n\n${sig}` : `${body.slice(0, at).trimEnd()}\n\n${sig}\n\n${body.slice(at)}`;
 }
 
+/**
+ * Text the agent did not write itself (a quoted comment, the model's reply, a reviewer's discard reason) goes
+ * into comments posted from the agent's account, where a marker would pass the author check. Escape the
+ * marker's `<` so it shows as text and no longer reads as one.
+ */
+export function defang(text: string): string {
+  return text.replaceAll(MARKER_PREFIX, `&lt;${MARKER_PREFIX.slice(1)}`);
+}
+
 export function isAgentBody(body: string | null | undefined): boolean {
   return !!body && body.includes(MARKER_PREFIX);
 }
@@ -29,6 +38,11 @@ export function isAgentAuthor(identity: AgentIdentity, user: { login: string; ty
   return user.type === "Bot" && !isTrustedBot({ login: user.login, type: user.type });
 }
 
+/** Real markers only: the prefix's own `<`, so an escaped copy (see defang) does not match. */
+const PREFIX_RE = MARKER_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const BOT_ROUND_RE = new RegExp(`${PREFIX_RE} bot-round=([0-9a-f]+)`, "g");
+const REPLY_TO_RE = new RegExp(`${PREFIX_RE}(?: bot-round=[0-9a-f]+)? reply-to=(\\S+) -->`, "g");
+
 /** `botRoundSha`: head commit of the PR when the agent answers a trusted bot (counts bot review rounds). */
 export function replyMarker(commentId: string, botRoundSha?: string): string {
   return `${MARKER_PREFIX}${botRoundSha ? ` bot-round=${botRoundSha}` : ""} reply-to=${commentId} -->`;
@@ -39,7 +53,7 @@ export function botRounds(bodies: string[]): Set<string> {
   const shas = new Set<string>();
   for (const body of bodies) {
     if (!isAgentBody(body)) continue;
-    for (const m of body.matchAll(/bot-round=([0-9a-f]+)/g)) if (m[1]) shas.add(m[1]);
+    for (const m of body.matchAll(BOT_ROUND_RE)) if (m[1]) shas.add(m[1]);
   }
   return shas;
 }
@@ -59,7 +73,7 @@ export function answeredIds(bodies: string[]): Set<string> {
   const ids = new Set<string>();
   for (const body of bodies) {
     if (!isAgentBody(body)) continue;
-    for (const m of body.matchAll(/reply-to=(\S+) -->/g)) if (m[1]) ids.add(m[1]);
+    for (const m of body.matchAll(REPLY_TO_RE)) if (m[1]) ids.add(m[1]);
   }
   return ids;
 }
@@ -78,7 +92,7 @@ export function mentionMatches(body: string): boolean {
 }
 
 export function quote(body: string, author: string): string {
-  const firstLines = body.trim().split(/\r?\n/).slice(0, 4);
+  const firstLines = defang(body).trim().split(/\r?\n/).slice(0, 4);
   const more = body.trim().split(/\r?\n/).length > 4 ? "\n> …" : "";
   return `> **@${author}**: ` + firstLines.join("\n> ") + more;
 }

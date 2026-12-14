@@ -1,5 +1,6 @@
 import { config, MARKER_PREFIX } from "./config.js";
 import type { PostedComment } from "./forge/types.js";
+import { defang } from "./forge/markers.js";
 
 export type ProposalStatus = "open" | "applied" | "discarded";
 
@@ -63,20 +64,22 @@ export function renderProposal(
   p: Proposal,
   details: { trigger: string; why: string; stat: string; patch: string; prNumber: number; prWord: string },
 ): string {
-  const patch =
+  // Only the marker added below may read as one: the rest comes from the model and the diff.
+  const raw =
     details.patch.length > MAX_PATCH_CHARS
       ? `${details.patch.slice(0, MAX_PATCH_CHARS)}\n… diff truncated, fetch the branch to see all of it …`
       : details.patch;
+  const patch = defang(raw);
   const cmd = config.commandPrefix;
-  return `### Proposed fix ${p.id}: ${p.title}
+  return `### Proposed fix ${p.id}: ${defang(p.title)}
 **Status:** open, revision ${p.rev}, branch \`${p.branch}\`, based on \`${p.base.slice(0, 8)}\`
 
-**Trigger:** ${details.trigger}
+**Trigger:** ${defang(details.trigger)}
 
-**Why:** ${details.why}
+**Why:** ${defang(details.why)}
 
 \`\`\`
-${details.stat}
+${defang(details.stat)}
 \`\`\`
 
 <details><summary>Diff</summary>
@@ -105,5 +108,5 @@ export function closedBody(p: Proposal, status: "applied" | "discarded", note: s
   return p.body
     .replace(/\*\*Your decision\.\*\*[\s\S]*?(?=<!-- reviewer-agent proposal)/, "")
     .replace(MARKER_RE, marker({ ...p, status }))
-    .replace(STATUS_LINE_RE, `**Status:** ${status}: ${note}`);
+    .replace(STATUS_LINE_RE, () => `**Status:** ${status}: ${defang(note)}`);
 }

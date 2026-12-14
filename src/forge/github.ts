@@ -13,7 +13,7 @@ import {
   type PullRequestInfo,
   type ReviewComment,
 } from "./types.js";
-import { isAgentBody, isAgentAuthor, answeredIds, replyMarker, quote, mentionMatches, sign, isTrustedBot, type AgentIdentity } from "./markers.js";
+import { defang, isAgentBody, isAgentAuthor, answeredIds, replyMarker, quote, mentionMatches, sign, isTrustedBot, type AgentIdentity } from "./markers.js";
 
 interface GhUser {
   login: string;
@@ -319,7 +319,7 @@ export class GitHubForge implements Forge {
   async replyToComment(commentId: string, body: string): Promise<string> {
     const [kind, raw] = commentId.split(":");
     const botRound = this.botComments.has(commentId) ? this.headSha : undefined;
-    const marked = sign(`${body}\n\n${replyMarker(commentId, botRound)}`);
+    const marked = sign(`${defang(body)}\n\n${replyMarker(commentId, botRound)}`);
     if (kind === "rc") {
       const root = this.reviewRoot.get(commentId) ?? Number(raw);
       const res = await this.post<{ html_url: string }>(
